@@ -19,19 +19,30 @@
 //   in both directions, so this is a transparent WebSocket proxy.
 //
 // CONFIG
-//   BACKEND below must match the Spring Boot service. Everything else
-//   (session, ride membership, allowed origins) is checked by the backend
-//   itself — this function only forwards.
+//   BACKEND_URL environment variable must match the Spring Boot service.
+//   Everything else (session, ride membership, allowed origins) is checked
+//   by the backend itself — this function only forwards.
 // ============================================================
 
-const BACKEND = "https://ride-wise-9am5.onrender.com";
-
 export async function onRequest(context) {
-  const { request } = context;
+  const { request, env } = context;
+  const rawBackend = env?.BACKEND_URL;
+
+  if (!rawBackend) {
+    return new Response(
+      JSON.stringify({
+        error: "Configuration Error",
+        message: "BACKEND_URL environment variable is not configured.",
+      }),
+      { status: 500, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
+  const backend = rawBackend.replace(/\/+$/, "");
   const url = new URL(request.url);
 
-  // /ws/rides?x=1 →https://ride-wise-9am5.onrender.com/ws/rides?x=1
-  const target = `${BACKEND}${url.pathname}${url.search}`;
+  // /ws/rides?x=1 → ${backend}/ws/rides?x=1
+  const target = `${backend}${url.pathname}${url.search}`;
 
   try {
     return await fetch(new Request(target, request));

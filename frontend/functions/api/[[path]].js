@@ -10,8 +10,8 @@
 //
 // HOW IT WORKS
 //   Every /api/* request is forwarded server-side to the Spring
-//   Boot backend on Render. The browser still talks to the same
-//   origin (ride-wise.pages.dev), so the session cookie is
+//   Boot backend. The browser still talks to the same
+//   origin (e.g. ride-wise.pages.dev), so the session cookie is
 //   first-party and SameSite never blocks it.
 //
 // ROUTE
@@ -23,8 +23,6 @@
 //   _redirects rules are ignored for requests handled by Pages
 //   Functions, so this file intentionally owns the /api namespace.
 // ============================================================
-
-const BACKEND = "https://ride-wise-9am5.onrender.com";
 
 // Hop-by-hop / transport headers that must NOT be forwarded.
 const HOP_BY_HOP = new Set([
@@ -51,14 +49,27 @@ function forwardable(headers) {
 }
 
 export async function onRequest(context) {
-  const { request } = context;
+  const { request, env } = context;
+  const rawBackend = env?.BACKEND_URL;
+
+  if (!rawBackend) {
+    return new Response(
+      JSON.stringify({
+        error: "Configuration Error",
+        message: "BACKEND_URL environment variable is not configured.",
+      }),
+      { status: 500, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
+  const backend = rawBackend.replace(/\/+$/, "");
   const url = new URL(request.url);
 
   // path = every segment after /api/  (e.g. "auth/login")
   const path = url.pathname.replace(/^\/api\/?/, "");
   const search = url.search;
 
-  const target = `${BACKEND}/api/${path}${search}`;
+  const target = `${backend}/api/${path}${search}`;
 
   // GET/HEAD must not carry a body; everything else passes through.
   const method = request.method;
