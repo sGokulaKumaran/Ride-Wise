@@ -8,48 +8,47 @@ import java.util.Arrays;
 // ============================================================
 // AllowedOrigins — the ONE list of websites allowed to call this backend
 //
-// The REST API (WebConfig) and the live-ride socket (WebSocketConfig) used
-// to keep two separate lists. They drifted: only the socket's list could be
-// changed without editing code, and the REST list knew exactly one local
-// address (http://localhost:5173). When Vite picked the next free port
-// (5174, ...) every request failed with a bare "403" and no explanation.
+// The REST API (WebConfig) and the live-ride socket (WebSocketConfig)
+// read allowed origins through this component.
 //
 // HOW TO CHANGE IT (no code change needed)
-//   ridewise.allowed-origins=https://my-site.com,https://*.trycloudflare.com
+//   ridewise.allowed-origins=https://your-frontend.pages.dev
 //   (or the environment variable RIDEWISE_ALLOWED_ORIGINS)
 //
 //   ridewise.websocket.allowed-origins still works and, when set, applies
-//   to the socket only — existing deployments keep behaving the same.
+//   to the socket only.
 //
 // PATTERN SYNTAX (Spring "origin patterns")
-//   https://*.trycloudflare.com   any sub-domain
+//   https://*.pages.dev           sub-domains
 //   http://localhost:[*]          any port
 //   Separate entries with commas.
 //
-// Local development is allowed on any port. That is safe to leave on in
-// production: the session cookie is SameSite=Lax, so a page on somebody's
-// localhost cannot send a rider's login to the real backend.
+// Local development (localhost, 127.0.0.1) is always allowed as fallback.
 // ============================================================
 @Component
 public class AllowedOrigins {
 
-    static final String DEFAULTS =
-            "https://ride-wise.pages.dev,"
-            + "https://ridewise38.netlify.app,"
-            + "http://localhost:[*],"
-            + "http://127.0.0.1:[*],"
-            + "https://*.trycloudflare.com,"
-            + "https://*.ngrok-free.app,"
-            + "https://*.ngrok.app";
+    static final String LOCAL_DEFAULTS =
+            "http://localhost:[*],"
+            + "http://127.0.0.1:[*]";
 
     private final String[] rest;
     private final String[] webSocket;
 
     public AllowedOrigins(
-            @Value("${ridewise.allowed-origins:" + DEFAULTS + "}") String rest,
-            @Value("${ridewise.websocket.allowed-origins:${ridewise.allowed-origins:" + DEFAULTS + "}}") String webSocket) {
-        this.rest = parse(rest);
-        this.webSocket = parse(webSocket);
+            @Value("${ridewise.allowed-origins:}") String restOrigins,
+            @Value("${ridewise.websocket.allowed-origins:}") String wsOrigins) {
+
+        String effectiveRest = (restOrigins == null || restOrigins.isBlank())
+                ? LOCAL_DEFAULTS
+                : restOrigins.trim() + "," + LOCAL_DEFAULTS;
+
+        String effectiveWs = (wsOrigins == null || wsOrigins.isBlank())
+                ? effectiveRest
+                : wsOrigins.trim() + "," + LOCAL_DEFAULTS;
+
+        this.rest = parse(effectiveRest);
+        this.webSocket = parse(effectiveWs);
     }
 
     /** Origin patterns allowed to call /api/**. */
@@ -67,6 +66,7 @@ public class AllowedOrigins {
         return Arrays.stream(value.split(",(?![^\\[]*\\])"))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
+                .distinct()
                 .toArray(String[]::new);
     }
 }
