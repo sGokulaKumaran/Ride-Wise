@@ -323,7 +323,10 @@ def main() -> int:
         java_version = java_major_version()
         if java_version is None:
             warn("Java is installed but this terminal cannot see it yet.")
-            note("Close this terminal, open a new one, and run setup.py again.")
+            if platform.system() == "Darwin":
+                note("On macOS Homebrew, link/export openjdk@21: export PATH=\"$(brew --prefix openjdk@21)/bin:$PATH\"")
+            else:
+                note("Close this terminal, open a new one, and run setup.py again.")
             return 1
     if java_version < MIN_JAVA:
         fail(f"Java {java_version} found, but {MIN_JAVA}+ is required.")
@@ -356,7 +359,7 @@ def main() -> int:
     if not is_supported_node(node_ver):
         ver_str = ".".join(map(str, node_ver))
         fail(f"Node.js {ver_str} found, but Vite 8 requires {NODE_REQ_TEXT}.")
-        note("Install Node.js 22 LTS: https://nodejs.org")
+        note("Install Node.js 22 LTS (e.g. via NodeSource on Debian/Ubuntu, or https://nodejs.org).")
         return 1
     ok(f"Node {'.'.join(map(str, node_ver))}, npm {version_of(npm_path, ['-v']).strip()}")
 
@@ -393,10 +396,16 @@ def main() -> int:
     print("Then open http://localhost:5173")
     print()
     print(_colour("PostgreSQL mode:", BOLD))
-    print("  export DATABASE_URL=jdbc:postgresql://localhost:5432/ridewise")
-    print("  export DB_USERNAME=postgres")
-    print("  export DB_PASSWORD=your_password")
-    print("  cd backend/ridewise && ./mvnw spring-boot:run")
+    if IS_WINDOWS:
+        print('  $env:DATABASE_URL="jdbc:postgresql://localhost:5432/ridewise"')
+        print('  $env:DB_USERNAME="postgres"')
+        print('  $env:DB_PASSWORD="your_password"')
+        print("  cd backend\\ridewise; .\\mvnw.cmd spring-boot:run")
+    else:
+        print("  export DATABASE_URL=jdbc:postgresql://localhost:5432/ridewise")
+        print("  export DB_USERNAME=postgres")
+        print("  export DB_PASSWORD=your_password")
+        print("  cd backend/ridewise && ./mvnw spring-boot:run")
     print()
     return 0
 

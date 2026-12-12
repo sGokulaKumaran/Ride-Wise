@@ -14,7 +14,7 @@
 
 import { useMemo, useState } from "react";
 import { toast } from "react-toastify";
-import { useLoad } from "../../hooks/useFleet";
+import { useLoad, useNow } from "../../hooks/useFleet";
 import Icon from "../../components/ui/Icon";
 import Button, { Chip } from "../../components/ui/Button";
 import {
@@ -48,7 +48,7 @@ export default function AdminAnnouncements({ org, orgId, tc }) {
   const [expiry, setExpiry] = useState("24");
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState("");
-  const [now] = useState(() => Date.now());
+  const now = useNow(30_000);
 
   const vehicleOptions = useMemo(() => [
     { id: "", label: "The whole organization" },

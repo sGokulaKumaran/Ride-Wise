@@ -1,30 +1,7 @@
 // ============================================================
-// ☁️ Cloudflare Pages Function — API proxy
-//
-// WHY THIS EXISTS
-//   Netlify can proxy /api/* via netlify.toml, but Cloudflare
-//   Pages CANNOT proxy to external domains from _redirects
-//   ("Proxying will only support relative URLs on your site").
-//   Without this function, POST /api/auth/login hits the static
-//   asset server and returns 405 Method Not Allowed.
-//
-// HOW IT WORKS
-//   Every /api/* request is forwarded server-side to the Spring
-//   Boot backend. The browser still talks to the same
-//   origin (e.g. ride-wise.pages.dev), so the session cookie is
-//   first-party and SameSite never blocks it.
-//
-// ROUTE
-//   /functions/api/[[path]].js  ->  matches /api/* (all methods,
-//   all sub-paths). The [[path]] catch-all is what makes every
-//   verb work; a plain single-segment route would 405 on POST.
-//
-// NOTE
-//   _redirects rules are ignored for requests handled by Pages
-//   Functions, so this file intentionally owns the /api namespace.
+// Cloudflare Pages Function — API proxy
 // ============================================================
 
-// Hop-by-hop / transport headers that must NOT be forwarded.
 const HOP_BY_HOP = new Set([
   "connection",
   "keep-alive",
@@ -36,21 +13,49 @@ const HOP_BY_HOP = new Set([
   "upgrade",
   "host",
   "content-length",
+  "content-encoding",
   "cf-connecting-ip",
   "cf-ray",
+  "x-forwarded-for",
+  "x-real-ip",
 ]);
 
-function forwardable(headers) {
-  const out = {};
-  headers.forEach((value, key) => {
-    if (!HOP_BY_HOP.has(key.toLowerCase())) out[key] = value;
+function forwardable(request, url) {
+  const out = new Headers();
+  const conn = request.headers.get("connection");
+  const dynamicHop = new Set(
+    conn ? conn.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean) : []
+  );
+
+  request.headers.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (!HOP_BY_HOP.has(lower) && !dynamicHop.has(lower)) {
+      out.append(key, value);
+    }
   });
+
+  const clientIp = request.headers.get("cf-connecting-ip");
+  if (clientIp) {
+    out.set("X-Forwarded-For", clientIp);
+    out.set("X-Real-IP", clientIp);
+  }
+  out.set("X-Forwarded-Proto", url.protocol.replace(":", ""));
+  out.set("X-Forwarded-Host", url.host);
   return out;
+}
+
+function hasPathTraversal(pathname) {
+  try {
+    const decoded = decodeURIComponent(pathname);
+    return decoded.split("/").some((seg) => seg === "..");
+  } catch {
+    return true;
+  }
 }
 
 export async function onRequest(context) {
   const { request, env } = context;
-  const rawBackend = env?.BACKEND_URL;
+  const rawBackend = env?.BACKEND_URL?.trim();
 
   if (!rawBackend) {
     return new Response(
@@ -65,13 +70,17 @@ export async function onRequest(context) {
   const backend = rawBackend.replace(/\/+$/, "");
   const url = new URL(request.url);
 
-  // path = every segment after /api/  (e.g. "auth/login")
+  if (hasPathTraversal(url.pathname)) {
+    return new Response(
+      JSON.stringify({ error: "Bad Request", message: "Invalid path." }),
+      { status: 400, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
   const path = url.pathname.replace(/^\/api\/?/, "");
   const search = url.search;
-
   const target = `${backend}/api/${path}${search}`;
 
-  // GET/HEAD must not carry a body; everything else passes through.
   const method = request.method;
   const hasBody = method !== "GET" && method !== "HEAD";
 
@@ -85,32 +94,42 @@ export async function onRequest(context) {
   try {
     upstream = await fetch(target, {
       method,
-      headers: forwardable(request.headers),
+      headers: forwardable(request, url),
       body,
       redirect: "manual",
     });
-  } catch (err) {
+  } catch {
     return new Response(
       JSON.stringify({
         error: "Bad Gateway",
-        message: `Could not reach backend: ${err?.message || err}`,
+        message: "Could not reach backend.",
       }),
       { status: 502, headers: { "Content-Type": "application/json" } }
     );
   }
 
-  // Copy response headers, preserving multiple Set-Cookie values.
   const resHeaders = new Headers();
   upstream.headers.forEach((value, key) => {
-    if (!HOP_BY_HOP.has(key.toLowerCase())) resHeaders.append(key, value);
+    const lower = key.toLowerCase();
+    if (!HOP_BY_HOP.has(lower) && lower !== "set-cookie") {
+      resHeaders.append(key, value);
+    }
   });
 
-  const setCookies =
-    typeof upstream.headers.getSetCookie === "function"
-      ? upstream.headers.getSetCookie()
-      : [];
-  resHeaders.delete("set-cookie");
-  setCookies.forEach((c) => resHeaders.append("Set-Cookie", c));
+  const isHttps = url.protocol === "https:";
+  const ensureSecure = (cookie) =>
+    isHttps && !/;\s*secure\b/i.test(cookie) ? `${cookie}; Secure` : cookie;
+
+  if (typeof upstream.headers.getSetCookie === "function") {
+    for (const c of upstream.headers.getSetCookie()) {
+      resHeaders.append("Set-Cookie", ensureSecure(c));
+    }
+  } else {
+    const singleCookie = upstream.headers.get("set-cookie");
+    if (singleCookie) {
+      resHeaders.append("Set-Cookie", ensureSecure(singleCookie));
+    }
+  }
 
   return new Response(upstream.body, {
     status: upstream.status,

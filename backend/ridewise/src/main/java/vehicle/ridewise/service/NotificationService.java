@@ -73,15 +73,13 @@ public class NotificationService {
     }
 
     public void markAsRead(Long notificationId, Long userId) {
-        notificationRepository.findById(notificationId).ifPresent(notification -> {
-            if (!notification.getUserId().equals(userId)) {
-                throw ApiException.forbidden("You can only read your own notifications");
-            }
-            if (!Boolean.TRUE.equals(notification.getIsRead())) {
-                notification.setIsRead(true);
-                notificationRepository.save(notification);
-            }
-        });
+        Notification notification = notificationRepository.findById(notificationId)
+                .filter(n -> userId != null && userId.equals(n.getUserId()))
+                .orElseThrow(() -> ApiException.notFound("Notification not found"));
+        if (!Boolean.TRUE.equals(notification.getIsRead())) {
+            notification.setIsRead(true);
+            notificationRepository.save(notification);
+        }
     }
 
     public void markAllAsRead(Long userId) {

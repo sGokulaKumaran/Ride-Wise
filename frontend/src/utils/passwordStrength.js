@@ -7,8 +7,8 @@
 // ============================================================
 
 export function passwordScore(password) {
-  let score = 0;
-  if (password.length > 5) score += 1;
+  if (typeof password !== "string" || password.length < 6) return 0;
+  let score = 1;
   if (/[A-Z]/.test(password)) score += 1;
   if (/[0-9]/.test(password)) score += 1;
   if (/[^A-Za-z0-9]/.test(password)) score += 1;

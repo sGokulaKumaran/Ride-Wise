@@ -68,7 +68,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     // (so the total count and "next page" work for search results too).
     // Sorting comes from the Pageable.
     @Query("SELECT u FROM User u WHERE " +
-           "LOWER(u.username) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
-           "LOWER(u.email) LIKE LOWER(CONCAT('%', :query, '%'))")
+           "LOWER(u.username) LIKE LOWER(CONCAT('%', :query, '%')) ESCAPE '\\' OR " +
+           "LOWER(u.email) LIKE LOWER(CONCAT('%', :query, '%')) ESCAPE '\\'")
     Page<User> adminSearchUsers(@Param("query") String query, Pageable pageable);
 }

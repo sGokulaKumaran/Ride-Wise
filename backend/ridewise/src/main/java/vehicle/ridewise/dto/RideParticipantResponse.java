@@ -13,6 +13,10 @@ public class RideParticipantResponse {
     private String avatarLetter;
 
     public static RideParticipantResponse from(RideParticipant participant, User user) {
+        return from(participant, user, true);
+    }
+
+    public static RideParticipantResponse from(RideParticipant participant, User user, boolean showEmail) {
         RideParticipantResponse res = new RideParticipantResponse();
         res.setUserId(participant.getUserId());
         res.setRole(participant.getRole());
@@ -20,7 +24,7 @@ public class RideParticipantResponse {
 
         if (user != null) {
             res.setUsername(user.getUsername());
-            res.setEmail(user.getEmail());
+            res.setEmail(showEmail ? user.getEmail() : RiderResponse.maskEmail(user.getEmail()));
             if (user.getUsername() != null && !user.getUsername().isEmpty()) {
                 res.setAvatarLetter(user.getUsername().substring(0, 1).toUpperCase());
             }

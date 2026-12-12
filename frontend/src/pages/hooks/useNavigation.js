@@ -261,7 +261,10 @@ export function useNavigation(ride, options) {
         let needed;
         if (!rejoin) needed = true;                                        // just left the route
         else if (rejoin.failed) needed = now >= plan.retryAt;              // last attempt failed
-        else if (rejoin.route) needed = (rejoin.stray ?? 0) >= 2;          // strayed from the purple line
+        else if (rejoin.route) {
+          needed = (rejoin.stray ?? 0) >= 2 &&
+            (!plan.from || haversineDistance(plan.from.lat, plan.from.lng, fix.lat, fix.lng) >= 25);
+        }
         else {                                                             // straight connector
           needed = Boolean(plan.from) &&
             haversineDistance(plan.from.lat, plan.from.lng, fix.lat, fix.lng) > CONNECTOR_REFRESH_M;
@@ -294,6 +297,11 @@ export function useNavigation(ride, options) {
 
   // Leaving the map: stop any request in flight and remember where we were.
   const persist = useCallback(() => {
+    try {
+      if (!localStorage.getItem("ridewise-authenticated") && !sessionStorage.getItem("ridewise-authenticated")) {
+        return;
+      }
+    } catch { /* ignore */ }
     const tracked = trackedRef.current;
     if (modeRef.current.persist && tracked && stateRef.current) {
       saveNavProgress(tracked.rideId, stateRef.current);

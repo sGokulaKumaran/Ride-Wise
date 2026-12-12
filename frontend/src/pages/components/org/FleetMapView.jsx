@@ -713,6 +713,16 @@ export default function FleetMapView({
       </div>
 
 
+      {tiles.credit && (
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="absolute bottom-1 left-1.5 z-[999] rounded bg-black/55 px-1.5 py-0.5 text-[10px] leading-tight text-white/85 backdrop-blur-sm hover:text-white"
+        >
+          {tiles.credit}
+        </a>
+      )}
     </div>
   );
 }

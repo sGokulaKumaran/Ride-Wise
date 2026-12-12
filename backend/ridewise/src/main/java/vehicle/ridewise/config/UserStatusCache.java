@@ -35,7 +35,7 @@ public class UserStatusCache {
     /** What a session of this account may do. */
     public enum SessionState { VALID, SUSPENDED, SIGNED_OUT }
 
-    private record Entry(boolean active, Long sessionsValidAfter, long checkedAt) { }
+    private record Entry(boolean active, String role, Long sessionsValidAfter, long checkedAt) { }
 
     private final Map<Long, Entry> entries = new ConcurrentHashMap<>();
     private final UserRepository userRepository;
@@ -47,6 +47,11 @@ public class UserStatusCache {
     /** True when the account exists and has not been suspended. */
     public boolean isActive(Long userId) {
         return userId != null && entry(userId).active();
+    }
+
+    /** Current role of the user (e.g. "USER", "ADMIN"), or null when unknown/deleted. */
+    public String roleOf(Long userId) {
+        return userId == null ? null : entry(userId).role();
     }
 
     /**
@@ -75,8 +80,8 @@ public class UserStatusCache {
         }
 
         Entry fresh = userRepository.findById(userId)
-                .map(user -> new Entry(!Boolean.FALSE.equals(user.getEnabled()), user.getSessionsValidAfter(), now))
-                .orElse(new Entry(false, null, now));
+                .map(user -> new Entry(!Boolean.FALSE.equals(user.getEnabled()), user.getRole(), user.getSessionsValidAfter(), now))
+                .orElse(new Entry(false, null, null, now));
         entries.put(userId, fresh);
         return fresh;
     }

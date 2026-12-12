@@ -254,7 +254,7 @@ export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 
 // an export come from people, so such a cell is given a leading apostrophe.
 export function csvCell(value) {
   let text = value == null ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/^[\s=+\-@|]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

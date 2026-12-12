@@ -27,9 +27,10 @@
 //   instead of leaving them on a page where every request fails silently.
 // ============================================================
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AUTH_EXPIRED_EVENT, apiFetch, apiJson, isOffline, jsonBody } from "../services/http";
 import { setCacheOwner } from "../services/pageCache";
+import { clearLastKnownLocation } from "../services/locationService";
 import { changeEmail as changeAccountEmail, deleteAccount as deleteAccountOnServer } from "../services/accountApi";
 
 const AuthContext = createContext(null);
@@ -120,10 +121,16 @@ export function AuthProvider({ children }) {
 
   const clearUser = useCallback(() => {
     forgetUser();
+    clearLastKnownLocation();
     setCacheOwner(null); // signed out → nothing cached may outlive the session
     setUser(null);
     setIsAuthenticated(false);
   }, []);
+
+  const isAuthRef = useRef(false);
+  useEffect(() => {
+    isAuthRef.current = isAuthenticated;
+  }, [isAuthenticated]);
 
   // ── RESTORE THE SESSION ON APP LOAD ──
   useEffect(() => {
@@ -132,6 +139,8 @@ export function AuthProvider({ children }) {
     // Neither "Remember me" nor an open browser session → login required.
     // Only stale leftovers need removing; the state already says "signed out".
     if (!hasRestorableLogin()) {
+      clearRideCaches();
+      clearLastKnownLocation();
       forgetUser();
       return undefined;
     }
@@ -147,6 +156,7 @@ export function AuthProvider({ children }) {
         // cache, and a real "not logged in" answer later still signs out.
         const saved = isOffline(err) ? cachedUser() : null;
         if (saved) {
+          setCacheOwner(saved.id);
           setUser(saved);
           setIsAuthenticated(true);
         } else {
@@ -168,17 +178,32 @@ export function AuthProvider({ children }) {
     return () => { cancelled = true; };
   }, [applyUser, clearUser]);
 
-  // ── SESSION LOST (401 from any API call) ──
+  // ── SESSION LOST (401 from any API call) & MULTI-TAB SYNC ──
   useEffect(() => {
     const onExpired = () => {
-      if (!localStorage.getItem("ridewise-authenticated")) return; // already signed out
-      sessionStorage.setItem(SESSION_EXPIRED_FLAG, "true"); // the login page explains why
+      if (!isAuthRef.current && !localStorage.getItem("ridewise-authenticated")) return;
+      try { sessionStorage.setItem(SESSION_EXPIRED_FLAG, "true"); } catch { /* ignore */ }
       clearRideCaches();
       clearUser();
     };
+    const onStorage = (e) => {
+      if (e.key === "ridewise-authenticated" && !e.newValue) {
+        clearRideCaches();
+        clearUser();
+      } else if (e.key === "ridewise-user" && e.newValue) {
+        try {
+          const next = JSON.parse(e.newValue);
+          if (next?.id) applyUser(next);
+        } catch { /* ignore */ }
+      }
+    };
     window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
-    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
-  }, [clearUser]);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [applyUser, clearUser]);
 
   // ── SIGNUP ──
   const signup = async (email, password) => {
@@ -265,13 +290,22 @@ export function AuthProvider({ children }) {
     clearUser();
   };
 
+  const updateUser = useCallback((patch) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const merged = { ...prev, ...patch };
+      rememberUser(merged);
+      return merged;
+    });
+  }, []);
+
   const avatarLetter = (user?.username?.[0] || user?.email?.[0] || "R").toUpperCase();
   const isAdmin = user?.role === "ADMIN";
 
   return (
     <AuthContext.Provider value={{
       user, isAuthenticated, isFullyOnboarded, loading, avatarLetter, isAdmin,
-      login, signup, updateProfile, changeEmail, deleteAccount, logout,
+      login, signup, updateProfile, updateUser, changeEmail, deleteAccount, logout,
     }}>
       {children}
     </AuthContext.Provider>

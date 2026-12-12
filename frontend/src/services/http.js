@@ -92,10 +92,21 @@ async function readError(res) {
 // fetch() with the session cookie attached and one place that notices a
 // lost session. Never throws for HTTP error statuses — only when the
 // request could not be completed at all.
+const PUBLIC_AUTH_PATHS = new Set([
+  "/api/auth/login",
+  "/api/auth/signup",
+  "/api/auth/me",
+  "/api/auth/logout",
+]);
+
 export async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (!headers.has("X-Requested-With")) {
+    headers.set("X-Requested-With", "RideWise");
+  }
   let res;
   try {
-    res = await fetch(url, { credentials: "include", ...options });
+    res = await fetch(url, { credentials: "include", ...options, headers });
   } catch (err) {
     if (err && err.name === "AbortError") throw err; // caller cancelled it
     throw new ApiError("Can't reach RideWise right now. Check your connection.", {
@@ -103,9 +114,10 @@ export async function apiFetch(url, options = {}) {
     });
   }
 
-  // A 401 from anything except the auth endpoints means the session is
+  // A 401 from anything except the public/session-check auth endpoints means the session is
   // gone (expired, or the account was suspended). Tell the app once.
-  if (res.status === 401 && !String(url).includes("/api/auth/")) {
+  const urlPath = String(url).split("?")[0];
+  if (res.status === 401 && !PUBLIC_AUTH_PATHS.has(urlPath)) {
     window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
   }
   return res;

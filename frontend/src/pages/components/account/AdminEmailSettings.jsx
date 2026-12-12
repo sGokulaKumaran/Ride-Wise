@@ -107,7 +107,7 @@ export default function AdminEmailSettings({ tc }) {
             ) : hasSavedPassword ? (
               <Badge tone="warn" tc={tc}>Verifying</Badge>
             ) : (
-              <Badge tone="sub" tc={tc}>Setup needed</Badge>
+              <Badge tone="neutral" tc={tc}>Setup needed</Badge>
             )}
           </div>
           <p className={`mt-0.5 text-xs ${tc.sub}`}>
@@ -158,7 +158,7 @@ export default function AdminEmailSettings({ tc }) {
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1 ${tc.sub} hover:${tc.text}`}
+                className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1 ${tc.sub} hover:opacity-80`}
                 title={showPassword ? "Hide password" : "Show password"}
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >

@@ -12,6 +12,7 @@
 // ============================================================
 import { useState, useEffect } from "react";
 import { getDashboardStats } from "../../services/adminApi";
+import { apiJson } from "../../services/http";
 import { peekCache, writeCache } from "../../services/pageCache";
 import { useTheme } from "../hooks/useTheme";
 import AdminLayout from "./AdminLayout";
@@ -25,6 +26,7 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState(() => peekCache("admin-dashboard") ?? null); // session cache
   const [loading, setLoading] = useState(() => peekCache("admin-dashboard") === undefined);
   const [error, setError] = useState(null);
+  const [healthOk, setHealthOk] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,6 +42,9 @@ export default function AdminDashboard() {
       }
     };
     load();
+    apiJson("/api/health")
+      .then((res) => { if (!cancelled) setHealthOk(res?.status === "ok"); })
+      .catch(() => { if (!cancelled) setHealthOk(false); });
     return () => { cancelled = true; };
   }, []);
 
@@ -116,14 +121,12 @@ export default function AdminDashboard() {
               <Icon name="server" size={18} className={tc.sub} />
               Platform Status
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex items-center gap-3">
-                <span className={`w-2 h-2 rounded-full bg-current ${tc.ok}`} />
-                <span className={`text-sm ${tc.sub}`}>Backend: Online</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className={`w-2 h-2 rounded-full bg-current ${tc.ok}`} />
-                <span className={`text-sm ${tc.sub}`}>Database: Connected</span>
+                <span className={`w-2 h-2 rounded-full bg-current ${healthOk === null ? tc.sub : healthOk ? tc.ok : tc.danger}`} />
+                <span className={`text-sm ${tc.sub}`}>
+                  Backend: {healthOk === null ? "Checking…" : healthOk ? "Online" : "Unreachable"}
+                </span>
               </div>
               <div className="flex items-center gap-3">
                 <span className={`w-2 h-2 rounded-full bg-current ${stats.activeRides > 0 ? `${tc.accent} animate-pulse` : tc.sub}`} />

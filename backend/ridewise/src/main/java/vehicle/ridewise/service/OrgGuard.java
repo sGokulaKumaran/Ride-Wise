@@ -77,11 +77,27 @@ public class OrgGuard {
         return member;
     }
 
+    public OrgMember requireActiveManager(Organization org, Long userId) {
+        OrgMember member = requireManager(org.getId(), userId);
+        if (!org.isActive()) {
+            throw ApiException.forbidden("This organization is currently suspended");
+        }
+        return member;
+    }
+
     // ── OWN ──
     public OrgMember requireOwner(Long orgId, Long userId) {
         OrgMember member = memberOf(orgId, userId);
         if (member == null || !member.isOwner()) {
             throw ApiException.forbidden("Only the organization's owner can do that");
+        }
+        return member;
+    }
+
+    public OrgMember requireActiveOwner(Organization org, Long userId) {
+        OrgMember member = requireOwner(org.getId(), userId);
+        if (!org.isActive()) {
+            throw ApiException.forbidden("This organization is currently suspended");
         }
         return member;
     }

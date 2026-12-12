@@ -21,7 +21,7 @@ public class Feedback {
     @Column(name = "username", length = 80)
     private String username;
 
-    @Column(name = "user_email", length = 180)
+    @Column(name = "user_email", length = 254)
     private String userEmail;
 
     // "BUG", "FEEDBACK", "FEATURE", "HELP"

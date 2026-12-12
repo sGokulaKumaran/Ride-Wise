@@ -75,6 +75,21 @@ class OrgFleetTests {
     // ════════════════════════════════════════════════════════
 
     @Test
+    void suspendedOrgCannotBeEditedByOwner() throws Exception {
+        Person platformAdmin = person("plat_admin", "ADMIN");
+        Person owner = person("susp_owner");
+        long orgId = createOrg(owner, "Suspended Org", "PUBLIC", null);
+
+        ResponseEntity<String> suspended = platformAdmin.patch(
+                "/api/admin/organizations/" + orgId, Map.of("status", "SUSPENDED"));
+        assertEquals(204, suspended.getStatusCode().value(), suspended.getBody());
+
+        ResponseEntity<String> edit = owner.patch(
+                "/api/organizations/" + orgId, Map.of("name", "Should Fail"));
+        assertEquals(403, edit.getStatusCode().value(), edit.getBody());
+    }
+
+    @Test
     void creatingAnOrganizationMakesTheCreatorItsOwner() throws Exception {
         Person owner = person("owner");
 
@@ -907,6 +922,7 @@ class OrgFleetTests {
         private ResponseEntity<String> call(HttpMethod method, String path, Object body) {
             HttpHeaders headers = new HttpHeaders();
             headers.add("Cookie", cookie);
+            headers.add("X-Requested-With", "RideWise");
             String payload = null;
             if (body != null) {
                 headers.setContentType(MediaType.APPLICATION_JSON);
@@ -937,6 +953,7 @@ class OrgFleetTests {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.add("X-Requested-With", "RideWise");
         String body = objectMapper.writeValueAsString(Map.of("email", saved.getEmail(), "password", secret));
         ResponseEntity<String> res = rest.postForEntity("/api/auth/login", new HttpEntity<>(body, headers), String.class);
         assertEquals(200, res.getStatusCode().value(), "login should succeed");

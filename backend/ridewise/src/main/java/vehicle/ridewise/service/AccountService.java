@@ -17,6 +17,7 @@ import vehicle.ridewise.entity.User;
 import vehicle.ridewise.entity.VehicleSession;
 import vehicle.ridewise.exception.ApiException;
 import vehicle.ridewise.repository.ConnectionRepository;
+import vehicle.ridewise.repository.FeedbackRepository;
 import vehicle.ridewise.repository.OrgAccessRepository;
 import vehicle.ridewise.repository.OrgMemberRepository;
 import vehicle.ridewise.repository.OrganizationRepository;
@@ -82,6 +83,9 @@ public class AccountService {
     private final DataCleanupService dataCleanupService;
     private final AuthService authService;
     private final UserStatusCache userStatusCache;
+    private final FeedbackRepository feedbackRepository;
+    private final vehicle.ridewise.websocket.RideLocationBroadcaster rideLocationBroadcaster;
+    private final vehicle.ridewise.websocket.FleetBroadcaster fleetBroadcaster;
 
     public AccountService(UserRepository userRepository, RideRepository rideRepository,
                           RideParticipantRepository participantRepository, ConnectionRepository connectionRepository,
@@ -89,7 +93,10 @@ public class AccountService {
                           OrgAccessRepository orgAccessRepository, VehicleAlertRepository vehicleAlertRepository,
                           VehicleSessionRepository vehicleSessionRepository, RideService rideService,
                           VehicleSessionService vehicleSessionService, DataCleanupService dataCleanupService,
-                          AuthService authService, UserStatusCache userStatusCache) {
+                          AuthService authService, UserStatusCache userStatusCache,
+                          FeedbackRepository feedbackRepository,
+                          vehicle.ridewise.websocket.RideLocationBroadcaster rideLocationBroadcaster,
+                          vehicle.ridewise.websocket.FleetBroadcaster fleetBroadcaster) {
         this.userRepository = userRepository;
         this.rideRepository = rideRepository;
         this.participantRepository = participantRepository;
@@ -104,6 +111,9 @@ public class AccountService {
         this.dataCleanupService = dataCleanupService;
         this.authService = authService;
         this.userStatusCache = userStatusCache;
+        this.feedbackRepository = feedbackRepository;
+        this.rideLocationBroadcaster = rideLocationBroadcaster;
+        this.fleetBroadcaster = fleetBroadcaster;
     }
 
     // ============================================================
@@ -157,10 +167,15 @@ public class AccountService {
         orgMemberRepository.deleteByUserId(userId);
         orgAccessRepository.deleteByUserId(userId);
         vehicleAlertRepository.deleteByUserId(userId);
+        feedbackRepository.anonymizeByUserId(userId);
         dataCleanupService.cleanupUserData(userId);
 
         userRepository.delete(user);
         userStatusCache.evict(userId);
+        Tx.afterCommit(() -> {
+            rideLocationBroadcaster.closeUser(userId);
+            fleetBroadcaster.closeUser(userId);
+        });
         log.info("Account #{} was deleted by its owner", userId);
     }
 

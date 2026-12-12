@@ -76,8 +76,10 @@ export default function AdminTrips({ org, orgId, tc }) {
     setExporting(true);
     try {
       const rows = [];
+      let totalMatched = 0;
       for (let at = 0; rows.length < EXPORT_LIMIT; at++) {
         const batch = await getOrgTrips(orgId, { ...filters, page: at, size: 100 });
+        totalMatched = batch.total ?? rows.length;
         rows.push(...batch.items);
         if (at + 1 >= batch.totalPages) break;
       }
@@ -89,8 +91,10 @@ export default function AdminTrips({ org, orgId, tc }) {
         const ms = parseTime(iso);
         return ms == null ? "" : new Date(ms).toLocaleString();
       };
+      const slug = org.card.name.replace(/[^\p{L}\p{N}_-]+/gu, "_").replace(/^_+|_+$/g, "") || "organization";
+      const exportedCount = Math.min(rows.length, EXPORT_LIMIT);
       downloadCsv(
-        `${org.card.name.replace(/[^\w-]+/g, "_")}_trips_${new Date().toISOString().slice(0, 10)}.csv`,
+        `${slug}_trips_${new Date().toISOString().slice(0, 10)}.csv`,
         ["Trip", "Vehicle", "Driver", "Route / destination", "Started", "Ended", "Minutes", "Distance (km)",
           "Top speed (km/h)", "Times over limit", "State", "Ended by"],
         rows.slice(0, EXPORT_LIMIT).map((trip) => [
@@ -103,7 +107,11 @@ export default function AdminTrips({ org, orgId, tc }) {
           trip.endReason ? (END_REASON[trip.endReason] || trip.endReason) : "",
         ]),
       );
-      toast.success(`${Math.min(rows.length, EXPORT_LIMIT)} trips exported.`);
+      if (totalMatched > exportedCount) {
+        toast.info(`Exported latest ${exportedCount} of ${totalMatched} trips — narrow the date range for older trips.`);
+      } else {
+        toast.success(`${exportedCount} ${exportedCount === 1 ? "trip" : "trips"} exported.`);
+      }
     } catch (err) {
       toast.error(err.message || "Couldn't export the trips.");
     } finally {

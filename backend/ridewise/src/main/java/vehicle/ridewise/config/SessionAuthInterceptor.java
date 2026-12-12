@@ -28,11 +28,14 @@ public class SessionAuthInterceptor implements HandlerInterceptor {
     public static final String SESSION_USER_ID = "RIDEWISE_USER_ID";
     public static final String SESSION_USER_ROLE = "RIDEWISE_USER_ROLE";
     public static final String REQUEST_USER_ID = "authenticatedUserId";
+    public static final String REQUEST_USER_ROLE = "authenticatedUserRole";
 
+    private static volatile UserStatusCache staticUserStatusCache;
     private final UserStatusCache userStatusCache;
 
     public SessionAuthInterceptor(UserStatusCache userStatusCache) {
         this.userStatusCache = userStatusCache;
+        SessionAuthInterceptor.staticUserStatusCache = userStatusCache;
     }
 
     @Override
@@ -42,7 +45,7 @@ public class SessionAuthInterceptor implements HandlerInterceptor {
         }
 
         String path = request.getRequestURI();
-        if (path.equals("/api/auth/login") || path.equals("/api/auth/signup")) {
+        if (path.equals("/api/auth/login") || path.equals("/api/auth/signup") || path.equals("/api/health")) {
             return true;
         }
 
@@ -68,6 +71,7 @@ public class SessionAuthInterceptor implements HandlerInterceptor {
         }
 
         request.setAttribute(REQUEST_USER_ID, userId);
+        request.setAttribute(REQUEST_USER_ROLE, userStatusCache.roleOf(userId));
         return true;
     }
 
@@ -99,11 +103,12 @@ public class SessionAuthInterceptor implements HandlerInterceptor {
      * Throws 403 Forbidden if the user is not an admin.
      */
     public static void requireAdminRole(HttpServletRequest request) {
-        // First ensure the user is authenticated
-        requireUserId(request);
+        Long userId = requireUserId(request);
 
-        HttpSession session = request.getSession(false);
-        Object roleValue = session != null ? session.getAttribute(SESSION_USER_ROLE) : null;
+        Object roleValue = request.getAttribute(REQUEST_USER_ROLE);
+        if (roleValue == null && staticUserStatusCache != null) {
+            roleValue = staticUserStatusCache.roleOf(userId);
+        }
         if (!"ADMIN".equals(roleValue)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Admin access required");
         }

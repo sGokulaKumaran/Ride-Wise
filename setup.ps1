@@ -14,9 +14,21 @@ $setup = Join-Path $root "setup.py"
 
 $python = $null
 foreach ($candidate in @("py", "python", "python3")) {
-    if (Get-Command $candidate -ErrorAction SilentlyContinue) {
-        $python = $candidate
-        break
+    $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+    if ($cmd) {
+        try {
+            if ($candidate -eq "py") {
+                & py -3 --version *> $null
+            } else {
+                & $candidate --version *> $null
+            }
+            if ($LASTEXITCODE -eq 0) {
+                $python = $candidate
+                break
+            }
+        } catch {
+            # ignore broken Windows Store alias
+        }
     }
 }
 

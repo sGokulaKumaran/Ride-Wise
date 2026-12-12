@@ -66,6 +66,10 @@ public interface RideRepository extends JpaRepository<Ride, Long> { // Define in
                                                 @Param("statuses") Collection<String> statuses,
                                                 @Param("cutoff") LocalDateTime cutoff);
 
+    long countByUserId(Long userId);
+
+    List<Ride> findByUserIdAndStatus(Long userId, String status);
+
     @Query("SELECT r.id FROM Ride r WHERE r.userId = :userId AND r.status IN :statuses")
     List<Long> findFinishedRideIdsForUser(@Param("userId") Long userId,
                                           @Param("statuses") Collection<String> statuses);

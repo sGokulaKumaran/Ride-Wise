@@ -5,6 +5,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import vehicle.ridewise.config.SessionAuthInterceptor;
 import vehicle.ridewise.service.FeedbackService;
+import vehicle.ridewise.service.RateLimiterService;
 
 import java.util.List;
 import java.util.Map;
@@ -27,9 +28,11 @@ import java.util.Map;
 public class FeedbackController {
 
     private final FeedbackService feedbackService;
+    private final RateLimiterService rateLimiter;
 
-    public FeedbackController(FeedbackService feedbackService) {
+    public FeedbackController(FeedbackService feedbackService, RateLimiterService rateLimiter) {
         this.feedbackService = feedbackService;
+        this.rateLimiter = rateLimiter;
     }
 
     // ── User endpoints ───────────────────────────────────────────────
@@ -39,6 +42,8 @@ public class FeedbackController {
             @RequestBody Map<String, Object> body,
             HttpServletRequest request) {
         Long userId = SessionAuthInterceptor.requireUserId(request);
+        rateLimiter.check("feedback", String.valueOf(userId), 5, 10 * 60_000L,
+                "Too many feedback submissions. Please try again in a few minutes.");
         return ResponseEntity.ok(feedbackService.submit(userId, body));
     }
 

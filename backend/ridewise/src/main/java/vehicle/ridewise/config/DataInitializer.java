@@ -42,22 +42,20 @@ public class DataInitializer implements CommandLineRunner {
         String envEmail = System.getenv("RIDEWISE_ADMIN_EMAIL");
         String envPassword = System.getenv("RIDEWISE_ADMIN_PASSWORD");
 
-        final String email = (envEmail == null || envEmail.isBlank()) ? "admin@ridewise.com" : envEmail;
+        final String email = (envEmail == null || envEmail.isBlank())
+                ? "admin@ridewise.com"
+                : envEmail.trim().toLowerCase();
         final String password = (envPassword == null || envPassword.isBlank()) ? "Admin@123" : envPassword;
 
-        // Check if a user with this email already exists (e.g. signed up as normal user)
+        // Do not silently promote an existing non-admin user to ADMIN
         if (userRepository.existsByEmailIgnoreCase(email)) {
-            // Promote existing user to admin
-            userRepository.findByEmailIgnoreCase(email).ifPresent(existingUser -> {
-                existingUser.setRole("ADMIN");
-                userRepository.save(existingUser);
-                System.out.println("[RideWise] Existing user '" + email + "' promoted to ADMIN.");
-            });
+            System.err.println("[RideWise] WARNING: No ADMIN exists, and a non-admin user already owns '"
+                    + email + "'. Refusing to auto-promote; assign ADMIN manually or set RIDEWISE_ADMIN_EMAIL.");
             return;
         }
 
         User admin = new User();
-        admin.setEmail(email.trim().toLowerCase());
+        admin.setEmail(email);
         admin.setPassword(passwordEncoder.encode(password));
         admin.setRole("ADMIN");
         admin.setEnabled(true);

@@ -163,7 +163,7 @@ public class RideService {
         }
 
         RideResponse response = RideResponse.from(saved);
-        attachGroupData(List.of(response));
+        attachGroupData(List.of(response), saved.getUserId());
         return response;
     }
 
@@ -212,7 +212,7 @@ public class RideService {
                         .map(RideResponse::from)
                         .collect(Collectors.toList());
 
-        attachGroupData(rides);
+        attachGroupData(rides, userId);
         return rides;
     }
 
@@ -229,7 +229,7 @@ public class RideService {
                 .orElseThrow(() -> ApiException.notFound("Ride not found"));
         assertRideAccess(ride, userId);
         RideResponse response = summary ? RideResponse.summaryOf(ride) : RideResponse.from(ride);
-        attachGroupData(List.of(response));
+        attachGroupData(List.of(response), userId);
         return response;
     }
 
@@ -239,7 +239,7 @@ public class RideService {
     //
     //   active ride → riders currently in it
     //   ended ride  → everyone who rode it (those who left are not listed)
-    private void attachGroupData(List<RideResponse> rides) {
+    private void attachGroupData(List<RideResponse> rides, Long viewerUserId) {
         List<Long> groupRideIds = rides.stream()
                 .filter(ride -> "group".equals(ride.getRideType()))
                 .map(RideResponse::getId)
@@ -250,6 +250,8 @@ public class RideService {
         Map<Long, User> users = usersById(participants.stream()
                 .map(RideParticipant::getUserId)
                 .collect(Collectors.toSet()));
+        Set<Long> connected = viewerUserId == null ? Set.of()
+                : new java.util.HashSet<>(connectionRepository.findConnectedUserIds(viewerUserId));
         Map<Long, List<RideParticipant>> byRide = participants.stream()
                 .collect(Collectors.groupingBy(RideParticipant::getRideId));
 
@@ -262,7 +264,8 @@ public class RideService {
                     .filter(p -> active
                             ? "active".equals(p.getStatus())
                             : !"left".equals(p.getStatus()) && !"declined".equals(p.getStatus()))
-                    .map(p -> RideParticipantResponse.from(p, users.get(p.getUserId())))
+                    .map(p -> RideParticipantResponse.from(p, users.get(p.getUserId()),
+                            Objects.equals(p.getUserId(), viewerUserId) || connected.contains(p.getUserId())))
                     .collect(Collectors.toList()));
 
             ofRide.stream()
@@ -292,15 +295,22 @@ public class RideService {
         Map<Long, User> users = usersById(active.stream()
                 .map(RideParticipant::getUserId)
                 .collect(Collectors.toSet()));
+        Set<Long> connected = userId == null ? Set.of()
+                : new java.util.HashSet<>(connectionRepository.findConnectedUserIds(userId));
         return active.stream()
-                .map(p -> RideParticipantResponse.from(p, users.get(p.getUserId())))
+                .map(p -> RideParticipantResponse.from(p, users.get(p.getUserId()),
+                        Objects.equals(p.getUserId(), userId) || connected.contains(p.getUserId())))
                 .collect(Collectors.toList());
     }
 
     private void assertRideAccess(Ride ride, Long userId) {
         if (Objects.equals(ride.getUserId(), userId)) return;
-        boolean participant = rideParticipantRepository.findByRideIdAndUserId(ride.getId(), userId).isPresent();
-        if (!participant) throw ApiException.forbidden("You are not a participant in this ride");
+        boolean activeRide = "active".equals(ride.getStatus());
+        boolean allowed = rideParticipantRepository.findByRideIdAndUserId(ride.getId(), userId)
+                .map(p -> activeRide ? "active".equals(p.getStatus())
+                        : !"left".equals(p.getStatus()) && !"declined".equals(p.getStatus()))
+                .orElse(false);
+        if (!allowed) throw ApiException.forbidden("You are not a participant in this ride");
     }
 
     // ============================================================
@@ -373,7 +383,7 @@ public class RideService {
         announceRideEnded(rideId, status, actorUserId);
 
         RideResponse response = RideResponse.from(saved);
-        attachGroupData(List.of(response));
+        attachGroupData(List.of(response), actorUserId);
         return response;
     }
 
@@ -473,6 +483,7 @@ public class RideService {
 
         // Their marker must not stay on the others' maps
         userLocationService.clearLocation(rideId, userId);
+        afterCommit(() -> broadcaster.dropUser(rideId, userId));
 
         User leaver = userRepository.findById(userId).orElse(null);
         String leaverName = leaver != null && leaver.getUsername() != null ? leaver.getUsername() : "A rider";

@@ -21,7 +21,7 @@ import { useMemo, useState } from "react";
 import { toast } from "react-toastify";
 import { useAuth } from "../../../context/AuthContext";
 import { useOrgs } from "../../../context/OrgContext";
-import { useLoad } from "../../hooks/useFleet";
+import { useLoad, useNow } from "../../hooks/useFleet";
 import Icon from "../../components/ui/Icon";
 import Button from "../../components/ui/Button";
 import {
@@ -369,7 +369,7 @@ function ActionRow({ title, text, tc, children }) {
 function AccessHolders({ orgId, tc }) {
   const [page, setPage] = useState(0);
   const holders = useLoad(`admin-access-${orgId}-${page}`, () => getAccessHolders(orgId, page, 20));
-  const [now] = useState(() => Date.now());
+  const now = useNow(30_000);
 
   const revoke = async (holder) => {
     try {

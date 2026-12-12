@@ -10,12 +10,19 @@ import java.util.List;
 
 public interface ConnectionRepository extends JpaRepository<Connection, Long> {
 
-    // Get all connection IDs for a user (just the IDs, not full user objects)
-    @Query("SELECT c.connectedUserId FROM Connection c WHERE c.userId = :userId")
+    // Get all accepted connection IDs for a user (just the IDs, not full user objects)
+    @Query("SELECT c.connectedUserId FROM Connection c WHERE c.userId = :userId AND (c.status IS NULL OR c.status = 'ACCEPTED')")
     List<Long> findConnectedUserIds(@Param("userId") Long userId);
 
-    // Check if a connection already exists
-    boolean existsByUserIdAndConnectedUserId(Long userId, Long connectedUserId);
+    // Incoming pending requests where another user wants to connect with :userId
+    @Query("SELECT c FROM Connection c WHERE c.connectedUserId = :userId AND c.status = 'PENDING' ORDER BY c.createdAt DESC")
+    List<Connection> findIncomingPendingRequests(@Param("userId") Long userId);
+
+    // Check if an accepted connection already exists
+    @Query("SELECT (COUNT(c) > 0) FROM Connection c WHERE c.userId = :userId AND c.connectedUserId = :connectedUserId AND (c.status IS NULL OR c.status = 'ACCEPTED')")
+    boolean existsByUserIdAndConnectedUserId(@Param("userId") Long userId, @Param("connectedUserId") Long connectedUserId);
+
+    java.util.Optional<Connection> findByUserIdAndConnectedUserId(Long userId, Long connectedUserId);
 
     // Delete a connection
     void deleteByUserIdAndConnectedUserId(Long userId, Long connectedUserId);

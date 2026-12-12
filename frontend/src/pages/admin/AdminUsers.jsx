@@ -40,7 +40,7 @@ const AUTO_DELETE_OPTIONS = [
 ];
 
 export default function AdminUsers() {
-  const { user } = useAuth();
+  const { user, updateUser: syncAuthUser } = useAuth();
   // Pass user?.id so the admin panel uses the same saved theme as the app
   const { tc } = useTheme(user?.id);
   const cachedInit = peekCache("admin-users--0");
@@ -256,26 +256,15 @@ export default function AdminUsers() {
       forgetCache("admin-users-");
       forgetCache("admin-dashboard");
 
-      // Keep local cached user in sync if admin edited their own profile
+      // Keep local cached user and React context in sync if admin edited their own profile
       if (editingUser.id === user?.id) {
-        try {
-          const saved = JSON.parse(localStorage.getItem("ridewise-user") || "null");
-          if (saved && saved.id === user.id) {
-            localStorage.setItem(
-              "ridewise-user",
-              JSON.stringify({
-                ...saved,
-                username: updated.username,
-                email: updated.email,
-                mobile: updated.mobile,
-                address: updated.address,
-                autoDeleteRidesDays: updated.autoDeleteRidesDays,
-              })
-            );
-          }
-        } catch {
-          // ignore storage errors
-        }
+        syncAuthUser({
+          username: updated.username,
+          email: updated.email,
+          mobile: updated.mobile,
+          address: updated.address,
+          autoDeleteRidesDays: updated.autoDeleteRidesDays,
+        });
       }
 
       toast.success(
@@ -523,7 +512,7 @@ export default function AdminUsers() {
       {/* ── Edit Account Modal ── */}
       {editingUser && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
           onClick={closeEditModal}
         >
           <div

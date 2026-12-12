@@ -80,6 +80,7 @@ public class OrganizationService {
     private final FleetBroadcaster broadcaster;
 
     private final SecureRandom random = new SecureRandom();
+    private final String dummyBcryptHash;
 
     private final AttemptLimiter perUser = new AttemptLimiter(6, 15 * 60_000L, 10 * 60_000L);
     private final AttemptLimiter perCode = new AttemptLimiter(60, 15 * 60_000L, 5 * 60_000L);
@@ -112,6 +113,7 @@ public class OrganizationService {
         this.notificationService = notificationService;
         this.audit = audit;
         this.broadcaster = broadcaster;
+        this.dummyBcryptHash = passwordEncoder.encode("RideWise-org-dummy-timing");
     }
 
     // ============================================================
@@ -151,15 +153,11 @@ public class OrganizationService {
     }
 
     private Organization saveWithFreshCode(Organization org) {
-        for (int attempt = 0; attempt < 6; attempt++) {
+        for (int attempt = 0; attempt < 10; attempt++) {
             String code = newCode();
             if (organizationRepository.existsByOrgCode(code)) continue;
             org.setOrgCode(code);
-            try {
-                return organizationRepository.saveAndFlush(org);
-            } catch (DataIntegrityViolationException e) {
-                // someone drew the same code in the same instant → try another
-            }
+            return organizationRepository.save(org);
         }
         throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
                 "Couldn't create the organization right now. Please try again.");
@@ -178,7 +176,7 @@ public class OrganizationService {
     public OrgDetail update(Long orgId, Long userId, OrgRequest request) {
         if (request == null) throw ApiException.badRequest("Nothing to change");
         Organization org = guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        guard.requireActiveManager(org, userId);
 
         if (request.name() != null) org.setName(requireName(request.name()));
         if (request.orgType() != null) org.setOrgType(orgType(request.orgType()));
@@ -188,7 +186,7 @@ public class OrganizationService {
 
         boolean wentPrivate = false;
         if (request.visibility() != null && !visibility(request.visibility()).equals(org.getVisibility())) {
-            guard.requireOwner(orgId, userId);
+            guard.requireActiveOwner(org, userId);
             String next = visibility(request.visibility());
             if ("PRIVATE".equals(next)) {
                 org.setAccessPasswordHash(passwordEncoder.encode(requirePassword(request.accessPassword())));
@@ -219,7 +217,7 @@ public class OrganizationService {
     @Transactional
     public void setAccessPassword(Long orgId, Long userId, AccessPasswordRequest request) {
         Organization org = guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        guard.requireActiveManager(org, userId);
         if (org.isPublic()) throw ApiException.badRequest("A public organization has no access password");
         if (request == null) throw ApiException.badRequest("A new password is required");
 
@@ -360,13 +358,18 @@ public class OrganizationService {
         }
 
         Organization org = organizationRepository.findByOrgCode(code).orElse(null);
+        String rawPassword = request.password();
+        boolean passwordTooLong = rawPassword != null
+                && rawPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72;
         boolean allowed = false;
         if (org != null && org.isActive()) {
             OrgMember member = guard.activeMember(org.getId(), userId);
             allowed = org.isPublic()
                     || member != null
-                    || (org.getAccessPasswordHash() != null && request.password() != null
-                        && passwordEncoder.matches(request.password(), org.getAccessPasswordHash()));
+                    || (!passwordTooLong && org.getAccessPasswordHash() != null && rawPassword != null
+                        && passwordEncoder.matches(rawPassword, org.getAccessPasswordHash()));
+        } else if (!passwordTooLong && rawPassword != null) {
+            passwordEncoder.matches(rawPassword, dummyBcryptHash);
         }
         if (!allowed) {
             perUser.recordFailure(userKey);
@@ -374,6 +377,7 @@ public class OrganizationService {
             throw ApiException.forbidden("That organization code or password is not right");
         }
         perUser.recordSuccess(userKey);
+        perCode.recordSuccess(code);
 
         remember(userId, org.getId());
         return cards(List.of(org), userId).get(0);
@@ -666,8 +670,8 @@ public class OrganizationService {
             throw ApiException.badRequest("A private organization needs an access password of at least "
                     + MIN_PASSWORD + " characters");
         }
-        if (value.length() > MAX_PASSWORD) {
-            throw ApiException.badRequest("The access password can be at most " + MAX_PASSWORD + " characters");
+        if (value.length() > MAX_PASSWORD || value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw ApiException.badRequest("The access password can be at most " + MAX_PASSWORD + " characters (72 bytes)");
         }
         return value;
     }

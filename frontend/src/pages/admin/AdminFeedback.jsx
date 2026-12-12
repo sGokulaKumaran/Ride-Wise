@@ -459,7 +459,8 @@ export default function AdminFeedback() {
               <Button
                 variant="secondary"
                 size="sm"
-                iconRight="chevronRight"
+                icon="chevronRight"
+                iconRight
                 tc={tc}
                 disabled={page + 1 >= data.totalPages}
                 onClick={() => setPage((p) => p + 1)}

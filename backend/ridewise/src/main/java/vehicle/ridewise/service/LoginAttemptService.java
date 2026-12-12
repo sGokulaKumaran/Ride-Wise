@@ -54,7 +54,12 @@ public class LoginAttemptService {
 
     public void recordFailure(String email) {
         if (email == null) return;
-        if (attempts.size() >= MAX_TRACKED) purgeExpired();
+        if (attempts.size() >= MAX_TRACKED) {
+            purgeExpired();
+            if (attempts.size() >= MAX_TRACKED && !attempts.containsKey(email)) {
+                evictExcess(MAX_TRACKED / 10);
+            }
+        }
 
         long now = System.currentTimeMillis();
         Attempts a = attempts.computeIfAbsent(email, key -> new Attempts());
@@ -80,7 +85,17 @@ public class LoginAttemptService {
         long now = System.currentTimeMillis();
         attempts.entrySet().removeIf(entry -> {
             Attempts a = entry.getValue();
-            return a.lockedUntil < now && now - a.windowStart > WINDOW_MS;
+            synchronized (a) {
+                return a.lockedUntil < now && now - a.windowStart > WINDOW_MS;
+            }
         });
+    }
+
+    private void evictExcess(int count) {
+        int removed = 0;
+        for (String key : attempts.keySet()) {
+            if (removed >= count) break;
+            if (attempts.remove(key) != null) removed++;
+        }
     }
 }

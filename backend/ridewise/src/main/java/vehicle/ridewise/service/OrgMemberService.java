@@ -270,7 +270,7 @@ public class OrgMemberService {
     @Transactional
     public MemberDto patch(Long orgId, Long memberId, Long managerId, MemberPatch patch) {
         Organization org = guard.requireOrg(orgId);
-        OrgMember manager = guard.requireManager(orgId, managerId);
+        OrgMember manager = guard.requireActiveManager(org, managerId);
         OrgMember member = requireMember(orgId, memberId);
         if (patch == null) throw ApiException.badRequest("Nothing to change");
 
@@ -344,7 +344,7 @@ public class OrgMemberService {
     @Transactional
     public void remove(Long orgId, Long memberId, Long managerId) {
         Organization org = guard.requireOrg(orgId);
-        OrgMember manager = guard.requireManager(orgId, managerId);
+        OrgMember manager = guard.requireActiveManager(org, managerId);
         OrgMember member = requireMember(orgId, memberId);
         requireMayChange(manager, member);
 
@@ -394,7 +394,7 @@ public class OrgMemberService {
     @Transactional
     public void transfer(Long orgId, Long ownerId, TransferRequest request) {
         Organization org = guard.requireOrg(orgId);
-        OrgMember owner = guard.requireOwner(orgId, ownerId);
+        OrgMember owner = guard.requireActiveOwner(org, ownerId);
         OrgMember next = requireMember(orgId, request == null ? null : request.memberId());
 
         if (next.getId().equals(owner.getId())) throw ApiException.badRequest("You already own this organization");

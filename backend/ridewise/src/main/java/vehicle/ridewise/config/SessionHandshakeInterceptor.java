@@ -29,6 +29,8 @@ public class SessionHandshakeInterceptor implements HandshakeInterceptor {
 
     /** Attribute key on the WebSocketSession holding the authenticated user id. */
     public static final String WS_USER_ID = "wsUserId";
+    /** Attribute key on the WebSocketSession holding the HttpSession creation time. */
+    public static final String WS_SESSION_CREATED_AT = "wsSessionCreatedAt";
 
     private final UserStatusCache userStatusCache;
 
@@ -51,6 +53,7 @@ public class SessionHandshakeInterceptor implements HandshakeInterceptor {
             if (value instanceof Number number
                     && userStatusCache.check(number.longValue(), session.getCreationTime()) == UserStatusCache.SessionState.VALID) {
                 attributes.put(WS_USER_ID, number.longValue());
+                attributes.put(WS_SESSION_CREATED_AT, session.getCreationTime());
                 return true; // authenticated — allow the upgrade
             }
         }

@@ -1,5 +1,7 @@
 package vehicle.ridewise.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -18,6 +20,12 @@ import vehicle.ridewise.repository.FeedbackRepository;
 import vehicle.ridewise.repository.PlatformSettingRepository;
 import vehicle.ridewise.repository.UserRepository;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
@@ -25,6 +33,10 @@ import java.util.stream.Collectors;
 
 @Service
 public class FeedbackService {
+
+    private static final Logger log = LoggerFactory.getLogger(FeedbackService.class);
+    private static final String ENC_PREFIX = "enc:";
+    private static final int MAX_EMAIL = 254;
 
     public static final String SETTING_ADMIN_EMAIL = "admin_feedback_email";
     public static final String SETTING_ADMIN_SMTP_PASSWORD = "admin_smtp_password";
@@ -43,6 +55,9 @@ public class FeedbackService {
 
     @Value("${ridewise.admin.alert-email:}")
     private String defaultAlertEmail;
+
+    @Value("${ridewise.secret-key:${RIDEWISE_SECRET_KEY:}}")
+    private String secretKey;
 
     public FeedbackService(FeedbackRepository feedbackRepository,
                            PlatformSettingRepository platformSettingRepository,
@@ -74,9 +89,10 @@ public class FeedbackService {
             throw ApiException.badRequest("Message is too long (maximum 4000 characters).");
         }
 
-        String subject = stringField(body, "subject");
+        String subject = stringField(body, "subject").replaceAll("[\\r\\n]+", " ").trim();
         if (subject.isEmpty()) {
-            subject = message.length() <= 72 ? message : message.substring(0, 72) + "…";
+            String singleLine = message.replaceAll("[\\r\\n]+", " ").trim();
+            subject = singleLine.length() <= 72 ? singleLine : singleLine.substring(0, 72) + "…";
         } else if (subject.length() > 160) {
             subject = subject.substring(0, 160);
         }
@@ -109,6 +125,9 @@ public class FeedbackService {
                 : user.getEmail();
         String label = categoryLabel(category);
         String notifTitle = label + " from " + senderName;
+        if (notifTitle.length() > 255) {
+            notifTitle = notifTitle.substring(0, 255);
+        }
         String notifBody = subject.length() <= 100 ? subject : subject.substring(0, 100) + "…";
         notificationService.notifyManyWithLink(adminIds, "feedback_received", notifTitle, notifBody, "/admin/feedback");
 
@@ -138,7 +157,7 @@ public class FeedbackService {
         String normCategory = category == null ? "" : category.trim().toUpperCase(Locale.ROOT);
         if (!VALID_CATEGORIES.contains(normCategory)) normCategory = "";
 
-        String normSearch = search == null ? "" : search.trim();
+        String normSearch = search == null ? "" : search.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
 
         Page<Feedback> resultPage = feedbackRepository.searchFeedback(normStatus, normCategory, normSearch, pageable);
 
@@ -221,7 +240,7 @@ public class FeedbackService {
     public Map<String, Object> updateAdminSettings(Map<String, Object> body) {
         if (body.containsKey("alertEmail")) {
             String email = stringField(body, "alertEmail").toLowerCase(Locale.ROOT);
-            if (!email.isEmpty() && !EMAIL_PATTERN.matcher(email).matches()) {
+            if (!email.isEmpty() && (email.length() > MAX_EMAIL || !EMAIL_PATTERN.matcher(email).matches())) {
                 throw ApiException.badRequest("Enter a valid email address (for example, yourname@gmail.com).");
             }
             saveSetting(SETTING_ADMIN_EMAIL, email);
@@ -235,7 +254,7 @@ public class FeedbackService {
                 if (password.length() < 8 || password.length() > 64) {
                     throw ApiException.badRequest("Google App Passwords are 16 characters (found " + password.length() + ").");
                 }
-                saveSetting(SETTING_ADMIN_SMTP_PASSWORD, password);
+                saveSetting(SETTING_ADMIN_SMTP_PASSWORD, encryptSecret(password));
             }
         }
 
@@ -248,9 +267,11 @@ public class FeedbackService {
 
         if (email.isEmpty()) {
             email = resolveAlertEmail();
+        } else if (email.length() > MAX_EMAIL || !EMAIL_PATTERN.matcher(email).matches()) {
+            throw ApiException.badRequest("Enter a valid email address (for example, yourname@gmail.com).");
         }
         if (pass.isEmpty()) {
-            pass = getSetting(SETTING_ADMIN_SMTP_PASSWORD);
+            pass = decryptSecret(getSetting(SETTING_ADMIN_SMTP_PASSWORD));
         }
 
         if (email.isEmpty()) {
@@ -283,11 +304,12 @@ public class FeedbackService {
             out.put("message", "Test email sent successfully to " + email + "! Check your Gmail inbox.");
             return out;
         } catch (Exception ex) {
-            String msg = ex.getMessage() != null ? ex.getMessage() : ex.toString();
+            log.warn("Test email send failed: {}", ex.getMessage());
+            String msg = ex.getMessage() != null ? ex.getMessage() : "";
             if (msg.contains("AuthenticationFailed") || msg.contains("535") || msg.contains("Username and Password not accepted")) {
                 throw ApiException.badRequest("Google rejected the credentials (535 Authentication Failed). Make sure 2-Step Verification is turned ON and you generated a 16-character App Password at myaccount.google.com/apppasswords.");
             }
-            throw ApiException.badRequest("Failed to send test email: " + msg);
+            throw ApiException.badRequest("Failed to send test email. Please verify your Gmail address, App Password, and network settings.");
         }
     }
 
@@ -305,7 +327,7 @@ public class FeedbackService {
 
     private SmtpSenderInfo getActiveSmtp() {
         String dbEmail = getSetting(SETTING_ADMIN_EMAIL);
-        String dbPassword = getSetting(SETTING_ADMIN_SMTP_PASSWORD);
+        String dbPassword = decryptSecret(getSetting(SETTING_ADMIN_SMTP_PASSWORD));
 
         if (!dbEmail.isBlank() && !dbPassword.isBlank()) {
             return new SmtpSenderInfo(dbEmail.trim(), createDynamicMailSender(dbEmail.trim(), dbPassword.trim()));
@@ -366,6 +388,52 @@ public class FeedbackService {
                 System.err.println("[FeedbackService] Failed to forward feedback email to " + toEmail + ": " + ex.getMessage());
             }
         });
+    }
+
+    private String encryptSecret(String plaintext) {
+        if (secretKey == null || secretKey.isBlank()) {
+            log.warn("RIDEWISE_SECRET_KEY is not set; storing SMTP password without encryption.");
+            return plaintext;
+        }
+        try {
+            byte[] iv = new byte[12];
+            new SecureRandom().nextBytes(iv);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, aesKey(), new GCMParameterSpec(128, iv));
+            byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+            byte[] combined = new byte[iv.length + ciphertext.length];
+            System.arraycopy(iv, 0, combined, 0, iv.length);
+            System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
+            return ENC_PREFIX + Base64.getEncoder().encodeToString(combined);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to encrypt SMTP secret", e);
+        }
+    }
+
+    private String decryptSecret(String stored) {
+        if (stored == null || stored.isBlank() || !stored.startsWith(ENC_PREFIX)) {
+            return stored == null ? "" : stored;
+        }
+        if (secretKey == null || secretKey.isBlank()) {
+            log.warn("RIDEWISE_SECRET_KEY is not set; cannot decrypt stored SMTP password.");
+            return "";
+        }
+        try {
+            byte[] combined = Base64.getDecoder().decode(stored.substring(ENC_PREFIX.length()));
+            byte[] iv = Arrays.copyOfRange(combined, 0, 12);
+            byte[] ciphertext = Arrays.copyOfRange(combined, 12, combined.length);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, aesKey(), new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            log.warn("Failed to decrypt stored SMTP password: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    private SecretKeySpec aesKey() throws Exception {
+        byte[] hash = MessageDigest.getInstance("SHA-256").digest(secretKey.getBytes(StandardCharsets.UTF_8));
+        return new SecretKeySpec(hash, "AES");
     }
 
     private String getSetting(String key) {

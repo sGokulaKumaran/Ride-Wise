@@ -63,7 +63,7 @@ const NOTIFICATION_ACCENT = new Set([
 ]);
 
 const safeLink = (link) =>
-  typeof link === "string" && /^\/(?!\/)/.test(link) ? link : null;
+  typeof link === "string" && /^\/(?![/\\])/.test(link) ? link : null;
 
 const SEARCH_SCOPES = [
   { id: "all",     icon: "search",   label: "All",    placeholder: "Search rides, riders, orgs…" },
@@ -797,6 +797,7 @@ export default function TopBar({
                         onClick={() => {
                           markAllAsRead();
                           setUnreadCount(0);
+                          if (userId) writeCache("unread-" + userId, 0);
                           setNotifications((prev) =>
                             prev.map((n) => ({ ...n, isRead: true }))
                           );
@@ -821,7 +822,11 @@ export default function TopBar({
                           onClick={() => {
                             if (!n.isRead) {
                               markAsRead(n.id);
-                              setUnreadCount((prev) => Math.max(0, prev - 1));
+                              setUnreadCount((prev) => {
+                                const next = Math.max(0, prev - 1);
+                                if (userId) writeCache("unread-" + userId, next);
+                                return next;
+                              });
                               setNotifications((prev) =>
                                 prev.map((x) =>
                                   x.id === n.id ? { ...x, isRead: true } : x

@@ -34,6 +34,9 @@ import {
   removeRider,
   getConnectionsFull,
   getNearRiders,
+  getRiderRequests,
+  acceptRiderRequest,
+  rejectRiderRequest,
 } from "../services/ridersApi";
 
 const TABS = [
@@ -114,6 +117,8 @@ export default function Riders() {
 
   const [confirmRemoveId, setConfirmRemoveId] = useState(null);
   const [busyId, setBusyId] = useState(null);       // rider being added / removed
+  const [requests, setRequests] = useState([]);
+  const [requestedIds, setRequestedIds] = useState(() => new Set());
 
   // ── /riders?q=… opens "Find" with that text ──
   // (Adjusting state while rendering is React's pattern for "a prop
@@ -134,6 +139,9 @@ export default function Riders() {
       .then((list) => setConnections(Array.isArray(list) ? list : []))
       .catch((err) => toast.error(err.message || "Couldn't load your riders."))
       .finally(() => setLoadingConnections(false));
+    getRiderRequests()
+      .then((list) => setRequests(Array.isArray(list) ? list : []))
+      .catch(() => {});
   }, [setConnections]);
 
   useEffect(() => {
@@ -143,6 +151,9 @@ export default function Riders() {
       .then((list) => { if (!cancelled) setConnections(Array.isArray(list) ? list : []); })
       .catch((err) => { if (!cancelled) toast.error(err.message || "Couldn't load your riders."); })
       .finally(() => { if (!cancelled) setLoadingConnections(false); });
+    getRiderRequests()
+      .then((list) => { if (!cancelled) setRequests(Array.isArray(list) ? list : []); })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [userId, setConnections]);
 
@@ -205,11 +216,43 @@ export default function Riders() {
     setBusyId(rider.id);
     try {
       const res = await addRider(rider.id);
-      if (res?.success) toast.success(`@${nameOf(rider)} is now one of your riders.`);
-      else toast.info(`You're already connected with @${nameOf(rider)}.`);
+      if (res?.status === "ACCEPTED") {
+        toast.success(`@${nameOf(rider)} is now one of your riders.`);
+      } else if (res?.status === "PENDING" || res?.success) {
+        setRequestedIds((prev) => new Set(prev).add(rider.id));
+        toast.success(`Connection request sent to @${nameOf(rider)}.`);
+      } else {
+        toast.info(`You're already connected with @${nameOf(rider)}.`);
+      }
       reloadConnections();
     } catch (err) {
       toast.error(err.message || "Couldn't add this rider.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAcceptRequest = async (rider) => {
+    setBusyId(rider.id);
+    try {
+      await acceptRiderRequest(rider.id);
+      toast.success(`Connected with @${nameOf(rider)}.`);
+      reloadConnections();
+    } catch (err) {
+      toast.error(err.message || "Couldn't accept request.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRejectRequest = async (rider) => {
+    setBusyId(rider.id);
+    try {
+      await rejectRiderRequest(rider.id);
+      setRequests((prev) => prev.filter((r) => r.id !== rider.id));
+      toast.info(`Declined request from @${nameOf(rider)}.`);
+    } catch (err) {
+      toast.error(err.message || "Couldn't decline request.");
     } finally {
       setBusyId(null);
     }
@@ -236,6 +279,10 @@ export default function Riders() {
       <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${tc.okSoft}`}>
         <Icon name="check" size={13} />
         Connected
+      </span>
+    ) : requestedIds.has(rider.id) ? (
+      <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${tc.sub} ${tc.divider}`}>
+        Requested
       </span>
     ) : (
       <Button variant="primary" size="sm" icon="userPlus" tc={tc} loading={busyId === rider.id} onClick={() => handleAdd(rider)}>
@@ -287,7 +334,26 @@ export default function Riders() {
 
           {/* ── MY RIDERS ─────────────────────────────────── */}
           {tab === "mine" && (
-            <section className="space-y-2" aria-label="My riders">
+            <section className="space-y-4" aria-label="My riders">
+              {requests.length > 0 && (
+                <div className="space-y-2">
+                  <p className={`text-xs font-semibold uppercase tracking-wide ${tc.sub}`}>
+                    Requests ({requests.length})
+                  </p>
+                  {requests.map((rider) => (
+                    <RiderRow key={`req-${rider.id}`} rider={rider} tc={tc}>
+                      <div className="flex gap-1.5">
+                        <Button variant="ghost" size="sm" tc={tc} loading={busyId === rider.id} onClick={() => handleRejectRequest(rider)}>
+                          Decline
+                        </Button>
+                        <Button variant="primary" size="sm" tc={tc} loading={busyId === rider.id} onClick={() => handleAcceptRequest(rider)}>
+                          Accept
+                        </Button>
+                      </div>
+                    </RiderRow>
+                  ))}
+                </div>
+              )}
               {loadingConnections ? (
                 <Notice icon="spinner" spin title="Loading your riders…" tc={tc} />
               ) : connections.length === 0 ? (

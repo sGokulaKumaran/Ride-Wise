@@ -90,7 +90,8 @@ function open() {
   socket = next;
 
   next.onopen = () => {
-    backoffMs = 1000;
+    if (socket !== next) return;
+    if (!watch) backoffMs = 1000;
     notifyStatus("connected");
     sendWatch();
     clearInterval(pingTimer);
@@ -98,6 +99,7 @@ function open() {
   };
 
   next.onmessage = (event) => {
+    if (socket !== next) return;
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
 
@@ -106,6 +108,7 @@ function open() {
       case "pong":
         break;
       case "watching":
+        backoffMs = 1000;
         call(watch?.handlers.onWatching, msg);
         break;
       case "access-changed":
@@ -115,7 +118,12 @@ function open() {
         break;
       case "error":
         if (msg.code === "trip-ended") call(driver?.handlers.onTripEnded, msg.sessionId, msg.message);
-        else if (msg.code === "forbidden" || msg.code === "not-found") call(watch?.handlers.onDenied, msg.message);
+        else if (msg.code === "forbidden" || msg.code === "not-found") {
+          const denied = watch?.handlers.onDenied;
+          watch = null;
+          call(denied, msg.message);
+          closeIfIdle();
+        }
         break;
       default:
         call(watch?.handlers.onEvent, msg);
@@ -123,11 +131,12 @@ function open() {
     }
   };
 
-  next.onclose = () => {
+  next.onclose = (event) => {
     if (socket === next) socket = null;
     clearInterval(pingTimer);
     pingTimer = null;
     notifyStatus("disconnected");
+    if (event?.code === 1008 || event?.code === 1003) return;
     scheduleReconnect();
   };
 
@@ -138,10 +147,11 @@ function open() {
 
 function scheduleReconnect() {
   if (!wanted() || reconnectTimer) return;
+  const jitter = 0.7 + Math.random() * 0.6;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     open();
-  }, backoffMs);
+  }, Math.round(backoffMs * jitter));
   backoffMs = Math.min(backoffMs * 2, 15_000);
 }
 
@@ -186,7 +196,8 @@ export function watchFleet(target, handlers = {}) {
 export function driveFleet(handlers = {}) {
   const mine = { handlers };
   driver = mine;
-  open();
+  if (isOpen()) call(handlers.onStatus, "connected");
+  else open();
 
   return () => {
     if (driver !== mine) return;

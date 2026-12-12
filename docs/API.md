@@ -4,7 +4,7 @@
 
 ## REST & WebSocket Endpoints
 
-RideWise exposes **8 REST controllers** under `/api/*` and **2 raw JSON WebSocket handlers** under `/ws/*` (authenticated via the `SESSION` HttpOnly cookie).
+RideWise exposes **9 REST controllers** under `/api/*` (including `GET /api/health`) and **2 raw JSON WebSocket handlers** under `/ws/*` (authenticated via the `SESSION` HttpOnly cookie; state-changing `/api/*` requests require a valid `Origin`/`Referer` or `X-Requested-With: RideWise` header).
 
 | Domain | Base Path | Highlights |
 |---|---|---|
@@ -14,7 +14,7 @@ RideWise exposes **8 REST controllers** under `/api/*` and **2 raw JSON WebSocke
 | **Organizations & fleet** | `/api/organizations` | Public discovery, private access-code unlock, members & roles, vehicles, multi-stop routes, trips, analytics, announcements (`OrganizationController`). |
 | **Vehicle trips & alerts** | `/api/vehicle-sessions`, `/api/vehicle-alerts` | DB-locked trip start/stop, GPS ingestion, crowd level, SOS, trip replay, proximity alerts (`VehicleSessionController`). |
 | **Live fleet socket** | `/ws/fleet` | `watch-vehicle`, `watch-org`, `unwatch`, `position`, `alive`, `ping`/`pong`, `session-started/ended`, `sos`, `crowd`, `announcement` (`FleetSocketHandler`). |
-| **Rider community** | `/api/riders` | Search, nearby riders (50 km radius, privacy-masked), connections (`RidersController`). |
+| **Rider community** | `/api/riders` | Search, nearby riders (50 km radius, privacy-masked), connection requests & accept/reject (`RidersController`). |
 | **Platform admin** | `/api/admin` | Platform stats, user editing/deletion, ride force-end & bulk cleanup, org verification/suspension (`AdminController`). |
 | **Feedback & notifications** | `/api/feedback`, `/api/notifications` | Bug reports & feedback with optional Gmail alerts (`FeedbackController`); real-time unread notifications (`NotificationController`). |
 
@@ -41,7 +41,11 @@ See [`.env.example`](../.env.example) at the repository root for a ready-to-copy
 | `DB_USERNAME` | Backend | Database username (default: `postgres`) |
 | `DB_PASSWORD` | Backend | Database password (**required — no default**) |
 | `RIDEWISE_ADMIN_EMAIL` / `RIDEWISE_ADMIN_PASSWORD` | Backend | Initial platform admin bootstrap read by `DataInitializer` (defaults: `admin@ridewise.com` / `Admin@123` — **change before exposing publicly!**) |
-| `RIDEWISE_ALLOWED_ORIGINS` | Backend | Comma-separated allowed origin patterns for REST & WebSockets (override `ridewise.allowed-origins`) |
+| `RIDEWISE_ALLOWED_ORIGINS` | Backend | Comma-separated allowed origin patterns for REST & WebSockets (override `ridewise.allowed-origins`). Avoid wildcards on shared multi-tenant hosts. |
+| `RIDEWISE_ALLOW_LOCALHOST` | Backend | Whether `http://localhost:[*]` / `http://127.0.0.1:[*]` are appended to allowed origins (default: `true`; set `false` in production) |
+| `COOKIE_SECURE` | Backend | Sets the `Secure` flag on the `SESSION` cookie (default: `true`; set `false` only for plain-HTTP local dev if needed) |
+| `RIDEWISE_SECRET_KEY` | Backend | Secret passphrase for AES-GCM encryption of admin SMTP credentials stored in `platform_settings` |
+| `BACKEND_URL` | Cloudflare Pages | Upstream Spring Boot origin used by `frontend/functions/api/[[path]].js` and `frontend/functions/ws/[[path]].js` |
 | `MAIL_HOST` / `MAIL_PORT` / `MAIL_USERNAME` / `MAIL_PASSWORD` / `RIDEWISE_ADMIN_ALERT_EMAIL` | Backend | Optional SMTP / Gmail forwarding for user feedback alerts |
 | `ridewise.fleet.session-timeout-minutes` | Backend | Auto-end silent fleet trips (default: `30`; env var: `RIDEWISE_FLEET_SESSION_TIMEOUT_MINUTES`) |
 | `ridewise.rides.auto-end-hours` | Backend | Auto-end idle active rides (default: `48`; env var: `RIDEWISE_RIDES_AUTO_END_HOURS`) |

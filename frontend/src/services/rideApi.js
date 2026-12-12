@@ -99,12 +99,25 @@ function statusBody(actualDistanceMeters) {
   };
 }
 
-async function flushPendingEnds() {
+function currentAuthUserId() {
+  try {
+    const raw = localStorage.getItem("ridewise-user");
+    return raw ? JSON.parse(raw)?.id ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+async function flushPendingEnds(userId) {
   const pending = readJson(PENDING_ENDS_KEY, []);
   if (!Array.isArray(pending) || !pending.length) return;
 
   const stillWaiting = [];
   for (const item of pending) {
+    if (item.userId != null && userId != null && String(item.userId) !== String(userId)) {
+      stillWaiting.push(item);
+      continue;
+    }
     try {
       await apiJson(`${BASE}/${item.rideId}/status`, jsonBody("PATCH", statusBody(item.actualDistanceMeters)));
     } catch (err) {
@@ -151,7 +164,7 @@ export async function createRide(rideData) {
 export async function getUserRides(userId) {
   return withFallback(
     async () => {
-      await flushPendingEnds();
+      await flushPendingEnds(userId);
       const rides = await apiJson(`${BASE}/user/${userId}?summary=true`);
       const list = Array.isArray(rides) ? rides : [];
 
@@ -170,10 +183,17 @@ export async function getUserRides(userId) {
 // ONE RIDE, WITH ITS ROUTE — GET /api/rides/{rideId}
 // ============================================================
 export async function getRide(rideId) {
-  const cached = () =>
-    readJson(DETAIL_PREFIX + rideId, null) ||
-    loadList().find((r) => String(r.id) === String(rideId)) ||
-    null;
+  const cached = () => {
+    const found =
+      readJson(DETAIL_PREFIX + rideId, null) ||
+      loadList().find((r) => String(r.id) === String(rideId)) ||
+      null;
+    const uid = currentAuthUserId();
+    if (found && found.userId != null && uid != null && String(found.userId) !== String(uid)) {
+      return null;
+    }
+    return found;
+  };
 
   if (isLocalRide(rideId)) return cached();
 
@@ -225,25 +245,38 @@ export async function endRide(rideId, actualDistanceMeters) {
 
   if (isLocalRide(rideId)) return endLocally();
 
-  return withFallback(
-    async () => {
-      const updated = await apiJson(
-        `${BASE}/${rideId}/status`,
-        jsonBody("PATCH", statusBody(actualDistanceMeters)),
-      );
-      upsertInList(updated);
-      remove(DETAIL_PREFIX + rideId);
-      return updated;
-    },
-    () => {
+  try {
+    return await withFallback(
+      async () => {
+        const updated = await apiJson(
+          `${BASE}/${rideId}/status`,
+          jsonBody("PATCH", statusBody(actualDistanceMeters)),
+        );
+        upsertInList(updated);
+        remove(DETAIL_PREFIX + rideId);
+        return updated;
+      },
+      () => {
+        const uid = currentAuthUserId();
+        const pending = readJson(PENDING_ENDS_KEY, []).filter(
+          (item) => String(item.rideId) !== String(rideId),
+        );
+        pending.push({ rideId, userId: uid, actualDistanceMeters: hasDistance ? actualDistanceMeters : null });
+        writeJson(PENDING_ENDS_KEY, pending);
+        return endLocally();
+      },
+    );
+  } catch (err) {
+    if (err?.status === 401) {
+      const uid = currentAuthUserId();
       const pending = readJson(PENDING_ENDS_KEY, []).filter(
         (item) => String(item.rideId) !== String(rideId),
       );
-      pending.push({ rideId, actualDistanceMeters: hasDistance ? actualDistanceMeters : null });
+      pending.push({ rideId, userId: uid, actualDistanceMeters: hasDistance ? actualDistanceMeters : null });
       writeJson(PENDING_ENDS_KEY, pending);
-      return endLocally();
-    },
-  );
+    }
+    throw err;
+  }
 }
 
 // ============================================================

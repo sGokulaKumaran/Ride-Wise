@@ -6,6 +6,7 @@ import org.springframework.http.ResponseEntity; // Import ResponseEntity
 import vehicle.ridewise.config.SessionAuthInterceptor;
 import vehicle.ridewise.service.RideService; // Import RideService
 import vehicle.ridewise.service.LocationUpdateService; // Import LocationUpdateService
+import vehicle.ridewise.service.RateLimiterService;
 import vehicle.ridewise.service.UserLocationService; // Import UserLocationService
 import vehicle.ridewise.dto.LiveLocationResponse; // Import LiveLocationResponse dto
 import vehicle.ridewise.dto.RideRequest; // Import RideRequest dto
@@ -42,20 +43,26 @@ public class RideController { // Define class
     private final RideService rideService; // Service for ride operations
     private final LocationUpdateService locationService; // Service for GPS tracking history
     private final UserLocationService userLocationService; // Service for LIVE latest locations
+    private final RateLimiterService rateLimiter;
 
     // Constructor injection — Spring wires all services automatically
     public RideController(RideService rideService,
                           LocationUpdateService locationService,
-                          UserLocationService userLocationService) { // Constructor
+                          UserLocationService userLocationService,
+                          RateLimiterService rateLimiter) { // Constructor
         this.rideService         = rideService; // Assign ride service
         this.locationService     = locationService; // Assign location history service
         this.userLocationService = userLocationService; // Assign live location service
+        this.rateLimiter         = rateLimiter;
     } // End constructor
 
     // ── CREATE RIDE ──────────────────────────────────────────
     @PostMapping({"", "/"}) // Post endpoint for creating rides
     public ResponseEntity<RideResponse> createRide(@RequestBody RideRequest request, HttpServletRequest httpRequest) { // Create ride handler
-        request.setUserId(SessionAuthInterceptor.requireUserId(httpRequest)); // Session identity is authoritative
+        Long userId = SessionAuthInterceptor.requireUserId(httpRequest);
+        rateLimiter.check("ride-create", String.valueOf(userId), 30, 3_600_000L,
+                "Too many rides created recently. Please try again later.");
+        request.setUserId(userId); // Session identity is authoritative
         RideResponse res = rideService.createRide(request); // Call service
         return ResponseEntity.ok(res); // Return 200 OK with body
     } // End handler

@@ -181,8 +181,7 @@ export function DriverTripProvider({ children }) {
 
     const alive = setInterval(() => {
       if (Date.now() - lastSentAt < ALIVE_EVERY_MS) return;
-      lastSentAt = Date.now();
-      sendFleetAlive(sessionId);
+      if (sendFleetAlive(sessionId)) lastSentAt = Date.now();
     }, 15_000);
 
     return () => {

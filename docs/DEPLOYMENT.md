@@ -62,7 +62,7 @@ The live deployment at `ride-wise.pages.dev` uses:
    - [`frontend/functions/ws/[[path]].js`](../frontend/functions/ws/%5B%5Bpath%5D%5D.js) — proxies WebSocket upgrades on `/ws/*` to the Render backend.
 
 > [!IMPORTANT]
-> If you fork and deploy your own Cloudflare Pages instance, update the `BACKEND` constant in **both** `frontend/functions/api/[[path]].js` and `frontend/functions/ws/[[path]].js` to point to your own backend URL!
+> If you fork and deploy your own Cloudflare Pages instance, set the `BACKEND_URL` environment variable in Cloudflare Pages (**Settings → Environment variables**) so both `frontend/functions/api/[[path]].js` and `frontend/functions/ws/[[path]].js` proxy to your own backend URL!
 > Keeping `/api/*` and `/ws/*` on the same origin ensures the `SESSION` cookie stays first-party (`SameSite=Lax`).
 
 ---

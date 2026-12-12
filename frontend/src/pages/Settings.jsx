@@ -256,7 +256,8 @@ function SettingsScreen() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `ridewise-data-${user?.username || "account"}-${new Date().toISOString().slice(0, 10)}.json`;
+      const slug = (user?.username || "account").replace(/[^\p{L}\p{N}_-]+/gu, "_").replace(/^_+|_+$/g, "") || "account";
+      link.download = `ridewise-data-${slug}-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(link);
       link.click();
       link.remove();

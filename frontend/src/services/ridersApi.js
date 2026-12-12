@@ -30,9 +30,21 @@ export async function searchRiders(query) {
   return apiJson(`${BASE}/search?${new URLSearchParams({ query: q })}`);
 }
 
-// Returns { success } — false when already connected.
+// Returns { success, status } — status is "PENDING" | "ACCEPTED" | "ALREADY_CONNECTED".
 export async function addRider(riderId) {
   return apiJson(`${BASE}/add`, jsonBody("POST", { riderId }));
+}
+
+export async function getRiderRequests() {
+  return apiJson(`${BASE}/requests`);
+}
+
+export async function acceptRiderRequest(requesterId) {
+  return apiJson(`${BASE}/requests/${requesterId}/accept`, jsonBody("POST", {}));
+}
+
+export async function rejectRiderRequest(requesterId) {
+  return apiJson(`${BASE}/requests/${requesterId}/reject`, jsonBody("POST", {}));
 }
 
 // Returns { success } — false when not connected.

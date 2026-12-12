@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
@@ -43,6 +44,7 @@ public class FleetBroadcaster {
     private static final Logger log = LoggerFactory.getLogger(FleetBroadcaster.class);
     private static final int SEND_TIME_LIMIT_MS = 5_000;
     private static final int BUFFER_LIMIT_BYTES = 256 * 1024;
+    private static final int MAX_SOCKETS_PER_USER = 5;
 
     /** What one socket is watching. */
     private record Watch(Long orgId, Long vehicleId) {}
@@ -51,6 +53,7 @@ public class FleetBroadcaster {
 
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>(); // socket id → wrapper
     private final Map<String, Long> sessionUser = new ConcurrentHashMap<>();           // socket id → user id
+    private final Map<Long, Set<String>> userSessions = new ConcurrentHashMap<>();     // user id → socket ids
     private final Map<String, Watch> watching = new ConcurrentHashMap<>();             // socket id → watch
     private final Map<Long, Set<String>> vehicleWatchers = new ConcurrentHashMap<>();  // vehicle id → socket ids
     private final Map<Long, Set<String>> orgWatchers = new ConcurrentHashMap<>();      // org id → socket ids
@@ -61,29 +64,57 @@ public class FleetBroadcaster {
 
     // ── Connections ──
 
-    public void register(WebSocketSession session, Long userId) {
+    public boolean register(WebSocketSession session, Long userId) {
+        if (userId != null) {
+            final boolean[] allowed = { true };
+            userSessions.compute(userId, (k, set) -> {
+                if (set == null) set = ConcurrentHashMap.newKeySet();
+                if (set.size() >= MAX_SOCKETS_PER_USER) {
+                    allowed[0] = false;
+                    return set;
+                }
+                set.add(session.getId());
+                return set;
+            });
+            if (!allowed[0]) return false;
+            sessionUser.put(session.getId(), userId);
+        }
         sessions.put(session.getId(),
                 new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MS, BUFFER_LIMIT_BYTES));
-        sessionUser.put(session.getId(), userId);
+        return true;
     }
 
     public void unregister(WebSocketSession session) {
         unwatch(session.getId());
         sessions.remove(session.getId());
-        sessionUser.remove(session.getId());
+        Long userId = sessionUser.remove(session.getId());
+        if (userId != null) {
+            userSessions.computeIfPresent(userId, (k, set) -> {
+                set.remove(session.getId());
+                return set.isEmpty() ? null : set;
+            });
+        }
     }
 
     // ── Subscriptions ──
 
     public void watchVehicle(WebSocketSession session, Long orgId, Long vehicleId) {
         unwatch(session.getId());
-        vehicleWatchers.computeIfAbsent(vehicleId, k -> ConcurrentHashMap.newKeySet()).add(session.getId());
+        vehicleWatchers.compute(vehicleId, (k, set) -> {
+            if (set == null) set = ConcurrentHashMap.newKeySet();
+            set.add(session.getId());
+            return set;
+        });
         watching.put(session.getId(), new Watch(orgId, vehicleId));
     }
 
     public void watchOrg(WebSocketSession session, Long orgId) {
         unwatch(session.getId());
-        orgWatchers.computeIfAbsent(orgId, k -> ConcurrentHashMap.newKeySet()).add(session.getId());
+        orgWatchers.compute(orgId, (k, set) -> {
+            if (set == null) set = ConcurrentHashMap.newKeySet();
+            set.add(session.getId());
+            return set;
+        });
         watching.put(session.getId(), new Watch(orgId, null));
     }
 
@@ -99,10 +130,10 @@ public class FleetBroadcaster {
     }
 
     private static void removeFrom(Map<Long, Set<String>> index, Long key, String socketId) {
-        Set<String> ids = index.get(key);
-        if (ids == null) return;
-        ids.remove(socketId);
-        if (ids.isEmpty()) index.remove(key, ids);
+        index.computeIfPresent(key, (k, ids) -> {
+            ids.remove(socketId);
+            return ids.isEmpty() ? null : ids;
+        });
     }
 
     // ── Sending ──
@@ -162,6 +193,40 @@ public class FleetBroadcaster {
     /** One person's access to the organization was revoked. */
     public void dropUser(Long orgId, Long userId) {
         drop(orgId, userId);
+    }
+
+    /** Close all open fleet sockets belonging to a revoked/deleted/signed-out user. */
+    public void closeUser(Long userId) {
+        if (userId == null) return;
+        Set<String> ids = userSessions.get(userId);
+        if (ids == null || ids.isEmpty()) return;
+        for (String id : new ArrayList<>(ids)) {
+            unwatch(id);
+            closeId(id, CloseStatus.POLICY_VIOLATION.withReason("Session revoked"));
+        }
+    }
+
+    /** Close a socket through its ConcurrentWebSocketSessionDecorator. */
+    public void close(WebSocketSession session, CloseStatus status) {
+        if (session == null) return;
+        if (!closeId(session.getId(), status)) {
+            try {
+                if (session.isOpen()) session.close(status);
+            } catch (Exception ignored) {
+                // already closed
+            }
+        }
+    }
+
+    private boolean closeId(String socketId, CloseStatus status) {
+        WebSocketSession target = sessions.get(socketId);
+        if (target == null) return false;
+        try {
+            if (target.isOpen()) target.close(status);
+        } catch (Exception ignored) {
+            // already closed
+        }
+        return true;
     }
 
     private void drop(Long orgId, Long onlyUserId) {

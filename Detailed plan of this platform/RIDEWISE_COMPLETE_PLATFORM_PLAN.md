@@ -51,7 +51,7 @@ flowchart TD
 | Feature | Status | Details |
 |---|---|---|
 | **User Auth & Sessions** | ✅ Built | Email/password, BCrypt hashing, 30-day persistent `SESSION` cookie backed by `spring-session-jdbc` in PostgreSQL (survives Render sleep/wake cycles) |
-| **Solo Navigation** | ✅ Built | OSRM routing with alternatives, pure segment-projected `navigation.js` engine (accuracy-scaled hysteresis), spoken voice guidance, Screen Wake Lock, 6 map styles, 4 UI themes |
+| **Solo Navigation** | ✅ Built | OSRM routing with alternatives, pure segment-projected `navigation.js` engine (accuracy-scaled hysteresis), spoken voice guidance, Screen Wake Lock, 3 map styles (Standard, Satellite, Cycling; Dark and Terrain disabled pending Stadia), 4 UI themes |
 | **Group Riding & Rejoin** | ✅ Built | Real-time `/ws/rides` WebSocket (25 s heartbeat), opt-in location sharing, live **Off route** status, and purple rejoin path ahead on the main route |
 | **Multi-Tenant Organizations** | ✅ Built | Public discovery & private access-code unlock (`OrgAccess`), per-organization RBAC (`OWNER`, `ADMIN`, `DRIVER`, `VIEWER`) enforced server-side via `OrgGuard` |
 | **Fleet & DB-Locked Trips** | ✅ Built | Nullable unique columns (`active_vehicle_key`, `active_driver_key`) prevent double-booking atomically; 5 s throttled DB persistence; 4,000-point thinned GPS replay & CSV export |
@@ -62,7 +62,7 @@ flowchart TD
 | **Platform Admin & Hygiene** | ✅ Built | Platform dashboard, user/ride management, org verification/suspension, feedback with optional Gmail SMTP forwarding, 6-hour automated `DataCleanupService` |
 | **Onboarding, Search & Account** | ✅ Built | Onboarding flow, universal header search (`All`, `Rides`, `Riders`, `Orgs`, `Go`), Add to Home Screen (`manifest.webmanifest`), accessibility controls, JSON account export & deletion |
 
-**Tech Stack:** React 19 + Vite 8 + Tailwind CSS 3 + Leaflet + MapLibre (frontend) | Spring Boot 3.4 + Java 21 + PostgreSQL 15+ + Spring Session JDBC + Raw WebSockets (backend)
+**Tech Stack:** React 19 + Vite 8 + Tailwind CSS 3 + Leaflet (frontend) | Spring Boot 3.4 + Java 21 + PostgreSQL 15+ + Spring Session JDBC + Raw WebSockets (backend)
 
 ---
 

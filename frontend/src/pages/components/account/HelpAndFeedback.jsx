@@ -35,7 +35,7 @@ const HELP_TOPICS = [
     id: "navigation",
     icon: "route",
     title: "Navigation & rerouting",
-    body: "RideWise tracks your progress along the route and reads turns aloud. If you go off-route by 300 m, a dashed rejoin line guides you back automatically.",
+    body: "RideWise tracks your progress along the route and reads turns aloud. If you go off-route by about 50 m, a dashed rejoin line guides you back automatically.",
   },
   {
     id: "organizations",

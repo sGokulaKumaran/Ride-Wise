@@ -66,29 +66,35 @@ function notifyStatus(status) {
 }
 
 function open() {
-  if (!currentRideId) return;
+  if (!currentRideId || String(currentRideId).startsWith("local_")) return;
 
+  let next;
   try {
-    socket = new WebSocket(wsUrl());
+    next = new WebSocket(wsUrl());
   } catch {
     handlers.onError?.("Could not open location socket");
     scheduleReconnect();
     return;
   }
+  socket = next;
 
-  socket.onopen = () => {
-    backoffMs = 1000;
+  next.onopen = () => {
+    if (socket !== next) return;
     notifyStatus("connected");
     sendJson({ type: "subscribe", rideId: currentRideId });
     clearInterval(pingTimer);
     pingTimer = setInterval(() => sendJson({ type: "ping" }), PING_EVERY_MS);
   };
 
-  socket.onmessage = (event) => {
+  next.onmessage = (event) => {
+    if (socket !== next) return;
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
 
     switch (msg.type) {
+      case "subscribed":
+        backoffMs = 1000;
+        break;
       case "snapshot":
         handlers.onSnapshot?.(msg.locations || []);
         break;
@@ -118,30 +124,37 @@ function open() {
         handlers.onError?.(msg.message || "Location sharing error");
         break;
       default:
-        // "connected" / "subscribed" — no UI action needed
+        // "connected" / "pong" — no UI action needed
         break;
     }
   };
 
-  socket.onerror = () => {
+  next.onerror = () => {
+    if (socket !== next) return;
     notifyStatus("error");
   };
 
-  socket.onclose = () => {
+  next.onclose = (event) => {
+    if (socket !== next) return;
     clearInterval(pingTimer);
     pingTimer = null;
     notifyStatus("disconnected");
     socket = null;
+    if (event?.code === 1008 || event?.code === 1003) {
+      closedByUs = true;
+      return;
+    }
     if (!closedByUs) scheduleReconnect();
   };
 }
 
 function scheduleReconnect() {
-  if (closedByUs || !currentRideId || reconnectTimer) return;
+  if (closedByUs || !currentRideId || String(currentRideId).startsWith("local_") || reconnectTimer) return;
+  const jitter = 0.7 + Math.random() * 0.6;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     open();
-  }, backoffMs);
+  }, Math.round(backoffMs * jitter));
   backoffMs = Math.min(backoffMs * 2, 10000);
 }
 
@@ -161,12 +174,12 @@ function sendJson(payload) {
 //         onParticipantsChanged, onRideEnded, onStatus, onError }
 // ============================================================
 export function connectRideSocket(rideId, opts = {}) {
-  if (!rideId) return;
+  if (!rideId || String(rideId).startsWith("local_")) return;
 
-  handlers = { ...handlers, ...opts };
+  handlers = { ...opts };
 
   // Already connected to the same ride — just refresh callbacks.
-  if (socket && currentRideId === rideId &&
+  if (socket && String(currentRideId) === String(rideId) &&
       (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
     return;
   }
@@ -230,7 +243,12 @@ function hardClose() {
   pingTimer = null;
   backoffMs = 1000;
   if (socket) {
-    try { socket.close(); } catch { /* already closing */ }
+    const closing = socket;
     socket = null;
+    closing.onopen = null;
+    closing.onmessage = null;
+    closing.onclose = null;
+    closing.onerror = null;
+    try { closing.close(); } catch { /* already closing */ }
   }
 }

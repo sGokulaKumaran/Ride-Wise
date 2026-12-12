@@ -17,5 +17,7 @@ __pycache__/
 *.pyc
 test-output*.txt
 *.log
+eslint-report.json
+.idea/
 .DS_Store
 Thumbs.db

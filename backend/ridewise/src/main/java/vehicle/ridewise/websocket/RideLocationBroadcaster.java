@@ -2,11 +2,13 @@ package vehicle.ridewise.websocket; // Package declaration
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,11 +43,18 @@ public class RideLocationBroadcaster {
 
     private static final int SEND_TIME_LIMIT_MS = 5_000;
     private static final int BUFFER_LIMIT_BYTES = 128 * 1024;
+    private static final int MAX_SOCKETS_PER_USER = 5;
 
     private final ObjectMapper objectMapper;
 
     // session id → its thread-safe wrapper (all connected sockets)
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
+
+    // session id → authenticated user id
+    private final Map<String, Long> sessionUser = new ConcurrentHashMap<>();
+
+    // user id → active session ids (for per-user cap & revocation)
+    private final Map<Long, Set<String>> userSessions = new ConcurrentHashMap<>();
 
     // rideId → session ids of the members currently subscribed to that ride
     private final Map<Long, Set<String>> rideSubscribers = new ConcurrentHashMap<>();
@@ -57,38 +66,65 @@ public class RideLocationBroadcaster {
         this.objectMapper = objectMapper;
     }
 
-    /** Call once when a socket connects. */
-    public void register(WebSocketSession session) {
+    /** Call once when a socket connects. Returns false if per-user socket cap is reached. */
+    public boolean register(WebSocketSession session, Long userId) {
+        if (userId != null) {
+            final boolean[] allowed = { true };
+            userSessions.compute(userId, (k, set) -> {
+                if (set == null) set = ConcurrentHashMap.newKeySet();
+                if (set.size() >= MAX_SOCKETS_PER_USER) {
+                    allowed[0] = false;
+                    return set;
+                }
+                set.add(session.getId());
+                return set;
+            });
+            if (!allowed[0]) return false;
+            sessionUser.put(session.getId(), userId);
+        }
         sessions.put(session.getId(),
                 new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MS, BUFFER_LIMIT_BYTES));
+        return true;
     }
 
     /** Call once when a socket closes. */
     public void unregister(WebSocketSession session) {
         unsubscribe(session);
         sessions.remove(session.getId());
+        Long userId = sessionUser.remove(session.getId());
+        if (userId != null) {
+            userSessions.computeIfPresent(userId, (k, set) -> {
+                set.remove(session.getId());
+                return set.isEmpty() ? null : set;
+            });
+        }
     }
 
     /** Add a session to a ride's group. Also removes it from any previous group. */
     public void subscribe(WebSocketSession session, Long rideId) {
         unsubscribe(session); // one ride at a time
 
-        rideSubscribers
-                .computeIfAbsent(rideId, k -> ConcurrentHashMap.newKeySet())
-                .add(session.getId());
+        rideSubscribers.compute(rideId, (k, set) -> {
+            if (set == null) set = ConcurrentHashMap.newKeySet();
+            set.add(session.getId());
+            return set;
+        });
         sessionRide.put(session.getId(), rideId);
     }
 
     /** Remove a session from whatever ride it was watching. */
     public void unsubscribe(WebSocketSession session) {
-        Long rideId = sessionRide.remove(session.getId());
+        unsubscribeId(session.getId());
+    }
+
+    private void unsubscribeId(String sessionId) {
+        Long rideId = sessionRide.remove(sessionId);
         if (rideId == null) return;
 
-        Set<String> ids = rideSubscribers.get(rideId);
-        if (ids != null) {
-            ids.remove(session.getId());
-            if (ids.isEmpty()) rideSubscribers.remove(rideId, ids);
-        }
+        rideSubscribers.computeIfPresent(rideId, (k, ids) -> {
+            ids.remove(sessionId);
+            return ids.isEmpty() ? null : ids;
+        });
     }
 
     /** Which ride a session is currently subscribed to (null when none). */
@@ -133,6 +169,58 @@ public class RideLocationBroadcaster {
         Set<String> ids = rideSubscribers.remove(rideId);
         if (ids == null) return;
         for (String id : ids) sessionRide.remove(id, rideId);
+    }
+
+    /** Unsubscribe a user who left or was removed from a ride. */
+    public void dropUser(Long rideId, Long userId) {
+        if (rideId == null || userId == null) return;
+        Set<String> ids = rideSubscribers.get(rideId);
+        if (ids == null || ids.isEmpty()) return;
+        List<String> matched = new ArrayList<>();
+        for (String id : new ArrayList<>(ids)) {
+            if (userId.equals(sessionUser.get(id))) {
+                matched.add(id);
+            }
+        }
+        for (String id : matched) {
+            unsubscribeId(id);
+            String json = toJson(Map.of("type", "access-changed", "rideId", rideId));
+            if (json != null) deliver(id, new TextMessage(json));
+        }
+    }
+
+    /** Close all open ride sockets belonging to a revoked/deleted/signed-out user. */
+    public void closeUser(Long userId) {
+        if (userId == null) return;
+        Set<String> ids = userSessions.get(userId);
+        if (ids == null || ids.isEmpty()) return;
+        for (String id : new ArrayList<>(ids)) {
+            unsubscribeId(id);
+            closeId(id, CloseStatus.POLICY_VIOLATION.withReason("Session revoked"));
+        }
+    }
+
+    /** Close a socket through its ConcurrentWebSocketSessionDecorator. */
+    public void close(WebSocketSession session, CloseStatus status) {
+        if (session == null) return;
+        if (!closeId(session.getId(), status)) {
+            try {
+                if (session.isOpen()) session.close(status);
+            } catch (Exception ignored) {
+                // already closed
+            }
+        }
+    }
+
+    private boolean closeId(String sessionId, CloseStatus status) {
+        WebSocketSession target = sessions.get(sessionId);
+        if (target == null) return false;
+        try {
+            if (target.isOpen()) target.close(status);
+        } catch (Exception ignored) {
+            // already closed
+        }
+        return true;
     }
 
     private String toJson(Object payload) {

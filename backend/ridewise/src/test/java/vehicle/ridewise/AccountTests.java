@@ -57,6 +57,46 @@ class AccountTests {
     @Autowired OrgMemberRepository orgMemberRepository;
     @Autowired VehicleSessionRepository sessionRepository;
 
+    @Test
+    void demotedAdminLosesAccessImmediatelyWithOldSession() {
+        Person superAdmin = person("super_admin", "ADMIN");
+        Person demoted = person("demoted_admin", "ADMIN");
+
+        assertEquals(200, demoted.get("/api/admin/dashboard").getStatusCode().value());
+
+        ResponseEntity<String> patch = superAdmin.patch("/api/admin/users/" + demoted.id, Map.of("role", "USER"));
+        assertEquals(200, patch.getStatusCode().value(), patch.getBody());
+
+        assertEquals(403, demoted.get("/api/admin/dashboard").getStatusCode().value(),
+                "demoted admin must get 403 immediately on existing session");
+    }
+
+    @Test
+    void cleanupRidesRejectsZeroOrNegativeOlderThanDays() {
+        Person admin = person("cleanup_admin", "ADMIN");
+        assertEquals(400, admin.delete("/api/admin/rides/cleanup?olderThanDays=0").getStatusCode().value());
+        assertEquals(400, admin.delete("/api/admin/rides/cleanup?olderThanDays=-5").getStatusCode().value());
+    }
+
+    @Test
+    void loginWithOver72BytePasswordReturns401Not500() {
+        Person user = person("longpw");
+        String longPassword = "a".repeat(80);
+        ResponseEntity<String> res = login(user.email, longPassword);
+        assertEquals(401, res.getStatusCode().value(), res.getBody());
+    }
+
+    @Test
+    void mutatingRequestWithoutOriginOrCsrfHeaderIsRejected() {
+        Person user = person("csrf");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.add("Cookie", user.cookie);
+        ResponseEntity<String> res = rest.exchange(
+                "/api/auth/logout", HttpMethod.POST, new HttpEntity<>("{}", headers), String.class);
+        assertEquals(403, res.getStatusCode().value(), res.getBody());
+    }
+
     // ════════════════════════════════════════════════════════
     // PASSWORD
     // ════════════════════════════════════════════════════════
@@ -324,6 +364,7 @@ class AccountTests {
         private ResponseEntity<String> call(HttpMethod method, String path, Object body) {
             HttpHeaders headers = new HttpHeaders();
             headers.add("Cookie", cookie);
+            headers.add("X-Requested-With", "RideWise");
             String payload = null;
             if (body != null) {
                 headers.setContentType(MediaType.APPLICATION_JSON);
@@ -371,6 +412,7 @@ class AccountTests {
     private HttpEntity<String> entity(Object body) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.add("X-Requested-With", "RideWise");
         try {
             return new HttpEntity<>(objectMapper.writeValueAsString(body), headers);
         } catch (Exception e) {
@@ -380,6 +422,7 @@ class AccountTests {
 
     private void connect(Person a, Person b) {
         assertEquals(200, a.post("/api/riders/add", Map.of("userId", a.id, "riderId", b.id)).getStatusCode().value());
+        assertEquals(200, b.post("/api/riders/requests/" + a.id + "/accept", Map.of()).getStatusCode().value());
     }
 
     private long createOrg(Person owner, String name) throws Exception {

@@ -28,6 +28,7 @@ import {
   describeNav,
   nextAnnouncement,
 } from "../src/services/navigation.js";
+import { passwordScore } from "../src/utils/passwordStrength.js";
 import {
   parseRouteSteps,
   stepIconName,
@@ -614,4 +615,22 @@ test("ride figures: what was ridden and how long it took", () => {
   // (left open for two days and closed by the server).
   assert.equal(rideTimeSeconds(ride({ endedAt: at(48 * 60) })), 420);
   assert.equal(rideTimeSeconds(ride({ endedAt: null })), 420);
+});
+
+test("projectOnRoute returns null for non-finite coordinates", () => {
+  const route = buildNavRoute([[13.0, 80.0], [13.01, 80.0]], []);
+  assert.equal(projectOnRoute(route, NaN, 80.0), null);
+  assert.equal(projectOnRoute(route, 13.0, Infinity), null);
+});
+
+test("haversineDistance never returns NaN for antipodal coordinates", () => {
+  const d = haversineDistance(0, 0, 0, 180);
+  assert.ok(Number.isFinite(d) && d > 20_000_000);
+});
+
+test("passwordScore returns 0 for falsy or < 6 char passwords", () => {
+  assert.equal(passwordScore(null), 0);
+  assert.equal(passwordScore(""), 0);
+  assert.equal(passwordScore("A1!"), 0);
+  assert.ok(passwordScore("Secret1!") >= 3);
 });

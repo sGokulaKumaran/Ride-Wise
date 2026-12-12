@@ -49,7 +49,12 @@ public class AttemptLimiter {
 
     public void recordFailure(String key) {
         if (key == null) return;
-        if (attempts.size() >= MAX_TRACKED) purgeExpired();
+        if (attempts.size() >= MAX_TRACKED) {
+            purgeExpired();
+            if (attempts.size() >= MAX_TRACKED && !attempts.containsKey(key)) {
+                evictExcess(MAX_TRACKED / 10);
+            }
+        }
 
         long now = System.currentTimeMillis();
         Attempts a = attempts.computeIfAbsent(key, k -> new Attempts());
@@ -75,7 +80,17 @@ public class AttemptLimiter {
         long now = System.currentTimeMillis();
         attempts.entrySet().removeIf(entry -> {
             Attempts a = entry.getValue();
-            return a.lockedUntil < now && now - a.windowStart > windowMs;
+            synchronized (a) {
+                return a.lockedUntil < now && now - a.windowStart > windowMs;
+            }
         });
+    }
+
+    private void evictExcess(int count) {
+        int removed = 0;
+        for (String key : attempts.keySet()) {
+            if (removed >= count) break;
+            if (attempts.remove(key) != null) removed++;
+        }
     }
 }

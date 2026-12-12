@@ -55,6 +55,8 @@ public class AdminService {
     private final PasswordEncoder passwordEncoder;
     private final LoginAttemptService loginAttempts;
     private final UserStatusCache userStatusCache;
+    private final vehicle.ridewise.websocket.RideLocationBroadcaster rideLocationBroadcaster;
+    private final vehicle.ridewise.websocket.FleetBroadcaster fleetBroadcaster;
 
     public AdminService(UserRepository userRepository,
                         RideRepository rideRepository,
@@ -74,7 +76,9 @@ public class AdminService {
                         DataCleanupService dataCleanupService,
                         PasswordEncoder passwordEncoder,
                         LoginAttemptService loginAttempts,
-                        UserStatusCache userStatusCache) {
+                        UserStatusCache userStatusCache,
+                        vehicle.ridewise.websocket.RideLocationBroadcaster rideLocationBroadcaster,
+                        vehicle.ridewise.websocket.FleetBroadcaster fleetBroadcaster) {
         this.userRepository = userRepository;
         this.rideRepository = rideRepository;
         this.rideParticipantRepository = rideParticipantRepository;
@@ -94,6 +98,8 @@ public class AdminService {
         this.passwordEncoder = passwordEncoder;
         this.loginAttempts = loginAttempts;
         this.userStatusCache = userStatusCache;
+        this.rideLocationBroadcaster = rideLocationBroadcaster;
+        this.fleetBroadcaster = fleetBroadcaster;
     }
 
     // ── Dashboard Stats ──────────────────────────────────────────────
@@ -125,7 +131,7 @@ public class AdminService {
 
         Page<User> users = query.isEmpty()
                 ? userRepository.findAll(pageable)
-                : userRepository.adminSearchUsers(query, pageable);
+                : userRepository.adminSearchUsers(escapeLike(query), pageable);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("users", users.getContent().stream().map(this::toUserMap).collect(Collectors.toList()));
@@ -144,7 +150,7 @@ public class AdminService {
                 .orElseThrow(() -> ApiException.notFound("User not found"));
 
         Map<String, Object> detail = toUserMap(user);
-        detail.put("rideCount", rideRepository.findByUserIdOrderByCreatedAtDesc(userId).size());
+        detail.put("rideCount", rideRepository.countByUserId(userId));
         detail.put("connectionCount", connectionRepository.findConnectedUserIds(userId).size());
         detail.put("ownedOrgCount", organizationRepository.countByOwnerUserIdAndStatusNot(userId, "DELETED"));
         return detail;
@@ -169,8 +175,7 @@ public class AdminService {
         userRepository.save(user);
         userStatusCache.evict(userId);
         if (!enabled) {
-            userLocationRepository.deleteByUserId(userId);
-            vehicleSessionService.endForUser(userId, adminUserId);
+            suspendCleanup(userId, adminUserId);
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -233,8 +238,9 @@ public class AdminService {
                 if (newPassword.length() < MIN_PASSWORD) {
                     throw ApiException.badRequest("Password must be at least " + MIN_PASSWORD + " characters");
                 }
-                if (newPassword.length() > MAX_PASSWORD) {
-                    throw ApiException.badRequest("Password must be at most " + MAX_PASSWORD + " characters");
+                if (newPassword.length() > MAX_PASSWORD
+                        || newPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+                    throw ApiException.badRequest("Password must be at most 72 bytes");
                 }
                 user.setPassword(passwordEncoder.encode(newPassword));
                 user.setSessionsValidAfter(System.currentTimeMillis());
@@ -292,8 +298,7 @@ public class AdminService {
             }
             user.setEnabled(nextEnabled);
             if (!nextEnabled) {
-                userLocationRepository.deleteByUserId(userId);
-                vehicleSessionService.endForUser(userId, adminUserId);
+                suspendCleanup(userId, adminUserId);
             }
         }
 
@@ -326,6 +331,12 @@ public class AdminService {
 
         userRepository.save(user);
         userStatusCache.evict(userId);
+        if (Boolean.FALSE.equals(user.getEnabled()) || body.containsKey("password")) {
+            Tx.afterCommit(() -> {
+                rideLocationBroadcaster.closeUser(userId);
+                fleetBroadcaster.closeUser(userId);
+            });
+        }
         return getUserDetail(userId);
     }
 
@@ -373,10 +384,31 @@ public class AdminService {
         orgMemberRepository.deleteByUserId(userId);
         orgAccessRepository.deleteByUserId(userId);
         vehicleAlertRepository.deleteByUserId(userId);
+        feedbackRepository.anonymizeByUserId(userId);
         dataCleanupService.cleanupUserData(userId);
 
         userRepository.delete(user);
         userStatusCache.evict(userId);
+        Tx.afterCommit(() -> {
+            rideLocationBroadcaster.closeUser(userId);
+            fleetBroadcaster.closeUser(userId);
+        });
+    }
+
+    private void suspendCleanup(Long userId, Long adminUserId) {
+        userLocationRepository.deleteByUserId(userId);
+        vehicleSessionService.endForUser(userId, adminUserId);
+        for (RideParticipant participant : rideParticipantRepository.findByUserIdAndStatus(userId, "active")) {
+            if ("admin".equals(participant.getRole())) continue;
+            rideService.updateParticipantStatus(participant.getRideId(), userId, "left", userId);
+        }
+        for (Ride ride : rideRepository.findByUserIdAndStatus(userId, "active")) {
+            rideService.endAbandonedRide(ride.getId());
+        }
+        Tx.afterCommit(() -> {
+            rideLocationBroadcaster.closeUser(userId);
+            fleetBroadcaster.closeUser(userId);
+        });
     }
 
     private boolean riddenByOthers(Long rideId, Long userId) {
@@ -531,5 +563,9 @@ public class AdminService {
             map.put("creatorEmail", creator.getEmail());
         }
         return map;
+    }
+
+    private static String escapeLike(String text) {
+        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 }

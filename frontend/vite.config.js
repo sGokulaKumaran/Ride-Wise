@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
 
     optimizeDeps: {
-      include: ['leaflet', 'leaflet-routing-machine', 'leaflet-rotate'],
+      include: ['leaflet', 'leaflet-rotate'],
     },
 
     resolve: {
@@ -25,7 +25,7 @@ export default defineConfig(({ mode }) => {
     server: {
       // Allow Cloudflare Quick Tunnel hostname
       // Only use this for local testing
-      allowedHosts: true,
+      allowedHosts: ['.trycloudflare.com'],
 
       proxy: {
         // Forward every /api/* call to local Spring Boot backend

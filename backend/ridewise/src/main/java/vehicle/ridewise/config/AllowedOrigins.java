@@ -19,11 +19,15 @@ import java.util.Arrays;
 //   to the socket only.
 //
 // PATTERN SYNTAX (Spring "origin patterns")
-//   https://*.pages.dev           sub-domains
-//   http://localhost:[*]          any port
+//   https://your-app.pages.dev     exact origin (preferred in production)
+//   http://localhost:[*]           any port
 //   Separate entries with commas.
 //
-// Local development (localhost, 127.0.0.1) is always allowed as fallback.
+// WARNING: Do NOT use wildcard patterns on shared multi-tenant hosts such as
+// https://*.pages.dev, https://*.trycloudflare.com, or https://*.ngrok-free.app
+// in production — any tenant on those domains could make credentialed calls.
+//
+// Set RIDEWISE_ALLOW_LOCALHOST=false in production to disable localhost fallback.
 // ============================================================
 @Component
 public class AllowedOrigins {
@@ -37,15 +41,16 @@ public class AllowedOrigins {
 
     public AllowedOrigins(
             @Value("${ridewise.allowed-origins:}") String restOrigins,
-            @Value("${ridewise.websocket.allowed-origins:}") String wsOrigins) {
+            @Value("${ridewise.websocket.allowed-origins:}") String wsOrigins,
+            @Value("${ridewise.allow-localhost:true}") boolean allowLocalhost) {
 
         String effectiveRest = (restOrigins == null || restOrigins.isBlank())
-                ? LOCAL_DEFAULTS
-                : restOrigins.trim() + "," + LOCAL_DEFAULTS;
+                ? (allowLocalhost ? LOCAL_DEFAULTS : "")
+                : restOrigins.trim() + (allowLocalhost ? "," + LOCAL_DEFAULTS : "");
 
         String effectiveWs = (wsOrigins == null || wsOrigins.isBlank())
                 ? effectiveRest
-                : wsOrigins.trim() + "," + LOCAL_DEFAULTS;
+                : wsOrigins.trim() + (allowLocalhost ? "," + LOCAL_DEFAULTS : "");
 
         this.rest = parse(effectiveRest);
         this.webSocket = parse(effectiveWs);

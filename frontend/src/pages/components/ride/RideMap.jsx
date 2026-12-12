@@ -178,9 +178,10 @@ const PUCK_ICON = L.divIcon({
 });
 
 function riderIcon(color, letter, name, offRoute) {
+  const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(color || "") ? color : "#6366f1";
   return L.divIcon({
     className: "",
-    html: `<div class="rw-rider${offRoute ? " rw-rider--off" : ""}" style="--rw-rider:${escapeHtml(color)}">
+    html: `<div class="rw-rider${offRoute ? " rw-rider--off" : ""}" style="--rw-rider:${safeColor}">
       <div class="rw-rider__dot">${escapeHtml(letter)}</div>
       <div class="rw-rider__name">${escapeHtml(name)}</div>
     </div>`,
@@ -1242,8 +1243,16 @@ export default function RideMap({
         </div>
       )}
 
-      
-     
+      {tiles.credit && (
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="absolute bottom-1 left-1.5 z-[999] rounded bg-black/55 px-1.5 py-0.5 text-[10px] leading-tight text-white/85 backdrop-blur-sm hover:text-white"
+        >
+          {tiles.credit}
+        </a>
+      )}
     </div>
   );
 }

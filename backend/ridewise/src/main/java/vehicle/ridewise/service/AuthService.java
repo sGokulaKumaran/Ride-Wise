@@ -9,6 +9,7 @@ import vehicle.ridewise.entity.User;
 import vehicle.ridewise.exception.ApiException;
 import vehicle.ridewise.repository.UserRepository;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -33,19 +34,28 @@ public class AuthService {
     private static final int MAX_EMAIL = 254;
     private static final int MIN_PASSWORD = 6;
     private static final int MAX_PASSWORD = 128;
+    private static final int MAX_PASSWORD_BYTES = 72;
     private static final int MAX_ADDRESS = 255;
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final LoginAttemptService loginAttempts;
     private final DataCleanupService dataCleanupService;
+    private final vehicle.ridewise.websocket.RideLocationBroadcaster rideLocationBroadcaster;
+    private final vehicle.ridewise.websocket.FleetBroadcaster fleetBroadcaster;
+    private final String dummyBcryptHash;
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder,
-                       LoginAttemptService loginAttempts, DataCleanupService dataCleanupService) {
+                       LoginAttemptService loginAttempts, DataCleanupService dataCleanupService,
+                       vehicle.ridewise.websocket.RideLocationBroadcaster rideLocationBroadcaster,
+                       vehicle.ridewise.websocket.FleetBroadcaster fleetBroadcaster) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.loginAttempts = loginAttempts;
         this.dataCleanupService = dataCleanupService;
+        this.rideLocationBroadcaster = rideLocationBroadcaster;
+        this.fleetBroadcaster = fleetBroadcaster;
+        this.dummyBcryptHash = passwordEncoder.encode("RideWise-dummy-timing-guard");
     }
 
     @Transactional
@@ -59,8 +69,8 @@ public class AuthService {
         if (password == null || password.length() < MIN_PASSWORD) {
             throw ApiException.badRequest("Password must be at least 6 characters");
         }
-        if (password.length() > MAX_PASSWORD) {
-            throw ApiException.badRequest("Password must be at most " + MAX_PASSWORD + " characters");
+        if (password.length() > MAX_PASSWORD || password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw ApiException.badRequest("Password must be at most " + MAX_PASSWORD_BYTES + " bytes");
         }
         if (userRepository.existsByEmailIgnoreCase(email)) {
             throw ApiException.conflict("Email already registered");
@@ -79,8 +89,15 @@ public class AuthService {
         loginAttempts.assertAllowed(email); // 429 while locked out
 
         Optional<User> userOpt = email != null ? userRepository.findByEmailIgnoreCase(email) : Optional.empty();
-        if (userOpt.isEmpty() || password == null ||
-                !passwordEncoder.matches(password, userOpt.get().getPassword())) {
+        boolean tooLong = password == null || password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES;
+        if (userOpt.isEmpty()) {
+            if (!tooLong) {
+                passwordEncoder.matches(password, dummyBcryptHash);
+            }
+            loginAttempts.recordFailure(email);
+            throw ApiException.unauthorized("Invalid email or password");
+        }
+        if (tooLong || !passwordEncoder.matches(password, userOpt.get().getPassword())) {
             loginAttempts.recordFailure(email);
             // Same message for unknown email and wrong password — prevents account enumeration
             throw ApiException.unauthorized("Invalid email or password");
@@ -188,6 +205,10 @@ public class AuthService {
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setSessionsValidAfter(System.currentTimeMillis());
         userRepository.save(user);
+        Tx.afterCommit(() -> {
+            rideLocationBroadcaster.closeUser(userId);
+            fleetBroadcaster.closeUser(userId);
+        });
     }
 
     /** Change the email used to sign in. The password confirms it. */
@@ -207,7 +228,13 @@ public class AuthService {
             throw ApiException.conflict("Email already registered");
         }
         user.setEmail(email);
-        return toResponse(userRepository.save(user));
+        user.setSessionsValidAfter(System.currentTimeMillis());
+        UserResponse out = toResponse(userRepository.save(user));
+        Tx.afterCommit(() -> {
+            rideLocationBroadcaster.closeUser(userId);
+            fleetBroadcaster.closeUser(userId);
+        });
+        return out;
     }
 
     /**
@@ -219,6 +246,10 @@ public class AuthService {
         User user = findUser(userId);
         user.setSessionsValidAfter(System.currentTimeMillis());
         userRepository.save(user);
+        Tx.afterCommit(() -> {
+            rideLocationBroadcaster.closeUser(userId);
+            fleetBroadcaster.closeUser(userId);
+        });
     }
 
     /**
@@ -229,7 +260,9 @@ public class AuthService {
     public void verifyPassword(User user, String password) {
         String key = "account:" + user.getId();
         loginAttempts.assertAllowed(key);
-        if (password == null || password.isEmpty() || !passwordEncoder.matches(password, user.getPassword())) {
+        boolean tooLong = password == null || password.isEmpty()
+                || password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES;
+        if (tooLong || !passwordEncoder.matches(password, user.getPassword())) {
             loginAttempts.recordFailure(key);
             throw ApiException.badRequest("Your password is not correct");
         }
@@ -240,8 +273,8 @@ public class AuthService {
         if (password == null || password.length() < MIN_PASSWORD) {
             throw ApiException.badRequest("Password must be at least " + MIN_PASSWORD + " characters");
         }
-        if (password.length() > MAX_PASSWORD) {
-            throw ApiException.badRequest("Password must be at most " + MAX_PASSWORD + " characters");
+        if (password.length() > MAX_PASSWORD || password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw ApiException.badRequest("Password must be at most " + MAX_PASSWORD_BYTES + " bytes");
         }
     }
 

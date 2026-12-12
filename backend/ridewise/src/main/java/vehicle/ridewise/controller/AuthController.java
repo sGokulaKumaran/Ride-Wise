@@ -15,6 +15,7 @@ import vehicle.ridewise.dto.UserResponse;
 import vehicle.ridewise.exception.ApiException;
 import vehicle.ridewise.service.AccountService;
 import vehicle.ridewise.service.AuthService;
+import vehicle.ridewise.service.RateLimiterService;
 
 import java.util.Map;
 
@@ -33,15 +34,20 @@ public class AuthController {
     private final AuthService authService;
     private final AccountService accountService;
     private final UserStatusCache userStatusCache;
+    private final RateLimiterService rateLimiter;
 
-    public AuthController(AuthService authService, AccountService accountService, UserStatusCache userStatusCache) {
+    public AuthController(AuthService authService, AccountService accountService,
+                          UserStatusCache userStatusCache, RateLimiterService rateLimiter) {
         this.authService = authService;
         this.accountService = accountService;
         this.userStatusCache = userStatusCache;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping("/signup")
     public ResponseEntity<UserResponse> signup(@RequestBody AuthRequest request, HttpServletRequest httpRequest) {
+        rateLimiter.check("signup-ip", httpRequest.getRemoteAddr(), 10, 3_600_000L,
+                "Too many sign-ups from this address. Please try again later.");
         UserResponse response = authService.signup(request);
         startFreshSession(httpRequest, response.getId(), response.getRole());
         return ResponseEntity.ok(response);
@@ -49,9 +55,20 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<UserResponse> login(@RequestBody AuthRequest request, HttpServletRequest httpRequest) {
-        UserResponse response = authService.login(request);
-        startFreshSession(httpRequest, response.getId(), response.getRole());
-        return ResponseEntity.ok(response);
+        String ip = httpRequest.getRemoteAddr();
+        rateLimiter.check("login-ip", ip, 300, 15 * 60_000L,
+                "Too many sign-in attempts from this address. Please try again later.");
+        try {
+            UserResponse response = authService.login(request);
+            startFreshSession(httpRequest, response.getId(), response.getRole());
+            return ResponseEntity.ok(response);
+        } catch (ApiException ex) {
+            if (ex.getStatus().value() == 401) {
+                rateLimiter.check("login-ip-fail", ip, 50, 15 * 60_000L,
+                        "Too many failed sign-in attempts from this address. Please try again later.");
+            }
+            throw ex;
+        }
     }
 
     @GetMapping("/me")
@@ -92,7 +109,9 @@ public class AuthController {
     @PatchMapping("/email")
     public ResponseEntity<UserResponse> changeEmail(@RequestBody EmailChange body, HttpServletRequest request) {
         Long userId = SessionAuthInterceptor.requireUserId(request);
-        return ResponseEntity.ok(authService.changeEmail(userId, body.email(), body.password()));
+        UserResponse updated = authService.changeEmail(userId, body.email(), body.password());
+        keepThisDeviceSignedIn(request, userId);
+        return ResponseEntity.ok(updated);
     }
 
     @PostMapping("/sessions/sign-out-others")

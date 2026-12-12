@@ -167,7 +167,7 @@ public class UserLocationService {
     public List<LiveLocationResponse> getLiveLocations(Long rideId, Long requesterId) {
         Ride ride = rideRepository.findById(rideId)
                 .orElseThrow(() -> ApiException.notFound("Ride not found"));
-        assertRideAccess(ride, requesterId, false);
+        assertRideAccess(ride, requesterId, true);
 
         return userLocationRepository.findByRideId(rideId)
                 .stream()

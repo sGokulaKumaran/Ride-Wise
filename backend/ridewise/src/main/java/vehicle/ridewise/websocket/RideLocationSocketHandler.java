@@ -7,6 +7,7 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import vehicle.ridewise.config.SessionHandshakeInterceptor;
+import vehicle.ridewise.config.UserStatusCache;
 import vehicle.ridewise.dto.LiveLocationResponse;
 import vehicle.ridewise.dto.UserLocationMessage;
 import vehicle.ridewise.exception.ApiException;
@@ -48,16 +49,22 @@ import java.util.Map;
 @Component
 public class RideLocationSocketHandler extends TextWebSocketHandler {
 
+    private static final int MAX_MESSAGES_PER_SECOND = 8;
+    private static final int MAX_SUBSCRIBES_PER_MINUTE = 40;
+
     private final ObjectMapper objectMapper;
     private final UserLocationService userLocationService;
     private final RideLocationBroadcaster broadcaster;
+    private final UserStatusCache userStatusCache;
 
     public RideLocationSocketHandler(ObjectMapper objectMapper,
                                      UserLocationService userLocationService,
-                                     RideLocationBroadcaster broadcaster) {
+                                     RideLocationBroadcaster broadcaster,
+                                     UserStatusCache userStatusCache) {
         this.objectMapper = objectMapper;
         this.userLocationService = userLocationService;
         this.broadcaster = broadcaster;
+        this.userStatusCache = userStatusCache;
     }
 
     @Override
@@ -67,17 +74,23 @@ public class RideLocationSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.NOT_ACCEPTABLE.withReason("Not authenticated"));
             return;
         }
-        broadcaster.register(session);
+        if (!broadcaster.register(session, userId)) {
+            session.close(CloseStatus.POLICY_VIOLATION.withReason("Too many open connections"));
+            return;
+        }
         broadcaster.send(session, Map.of("type", "connected", "userId", userId));
     }
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         Long userId = userIdOf(session);
-        if (userId == null) {
+        Long createdAt = sessionCreatedAtOf(session);
+        if (userId == null || createdAt == null
+                || userStatusCache.check(userId, createdAt) != UserStatusCache.SessionState.VALID) {
             closeQuietly(session, CloseStatus.NOT_ACCEPTABLE.withReason("Not authenticated"));
             return;
         }
+        if (flooding(session)) return;
 
         UserLocationMessage msg;
         try {
@@ -100,6 +113,10 @@ public class RideLocationSocketHandler extends TextWebSocketHandler {
 
     // ── Subscribe to one ride (members only) ──
     private void handleSubscribe(WebSocketSession session, Long userId, UserLocationMessage msg) {
+        if (tooManySubscribes(session)) {
+            broadcaster.send(session, Map.of("type", "error", "message", "Too many subscribe requests"));
+            return;
+        }
         Long rideId = msg.getRideId();
 
         if (!userLocationService.canSubscribe(rideId, userId)) {
@@ -159,16 +176,37 @@ public class RideLocationSocketHandler extends TextWebSocketHandler {
 
     // ── Helpers ──
 
+    private boolean flooding(WebSocketSession session) {
+        Map<String, Object> attrs = session.getAttributes();
+        long second = System.currentTimeMillis() / 1000;
+        Object window = attrs.get("rideSecond");
+        int count = window instanceof Long w && w == second && attrs.get("rideCount") instanceof Integer c ? c : 0;
+        attrs.put("rideSecond", second);
+        attrs.put("rideCount", count + 1);
+        return count >= MAX_MESSAGES_PER_SECOND;
+    }
+
+    private boolean tooManySubscribes(WebSocketSession session) {
+        Map<String, Object> attrs = session.getAttributes();
+        long minute = System.currentTimeMillis() / 60_000;
+        Object window = attrs.get("rideSubMinute");
+        int count = window instanceof Long w && w == minute && attrs.get("rideSubCount") instanceof Integer c ? c : 0;
+        attrs.put("rideSubMinute", minute);
+        attrs.put("rideSubCount", count + 1);
+        return count >= MAX_SUBSCRIBES_PER_MINUTE;
+    }
+
     private Long userIdOf(WebSocketSession session) {
         Object v = session.getAttributes().get(SessionHandshakeInterceptor.WS_USER_ID);
         return v instanceof Number ? ((Number) v).longValue() : null;
     }
 
+    private Long sessionCreatedAtOf(WebSocketSession session) {
+        Object v = session.getAttributes().get(SessionHandshakeInterceptor.WS_SESSION_CREATED_AT);
+        return v instanceof Number ? ((Number) v).longValue() : null;
+    }
+
     private void closeQuietly(WebSocketSession session, CloseStatus status) {
-        try {
-            if (session.isOpen()) session.close(status);
-        } catch (Exception ignored) {
-            // already closed
-        }
+        broadcaster.close(session, status);
     }
 } // End of class

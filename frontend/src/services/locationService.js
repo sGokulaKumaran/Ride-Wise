@@ -86,6 +86,9 @@ let lastKnown = null;
 export function getLastKnownLocation() {
   return lastKnown;
 }
+export function clearLastKnownLocation() {
+  lastKnown = null;
+}
 
 // Active watchers, so requestFreshFix() can hand them the new position.
 const watchers = new Set();

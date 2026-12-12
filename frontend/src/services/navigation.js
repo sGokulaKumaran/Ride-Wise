@@ -203,7 +203,7 @@ function vertexBefore(cumulative, progress) {
 //
 // Returns { progress, lateralMeters, segment, t, lat, lng } or null.
 export function projectOnRoute(route, lat, lng, { from = -Infinity, to = Infinity, preferEarliestWithin = 0 } = {}) {
-  if (!route || route.points.length < 2) return null;
+  if (!route || route.points.length < 2 || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   const { points, cumulative } = route;
   const lastSegment = points.length - 2;
 
@@ -412,16 +412,17 @@ export function createNavState(restored = null) {
 function accumulate(prev, next, fix, accuracy, onRoute) {
   if (accuracy > NAV.MAX_ACCURACY_M) return; // too vague to measure with
 
+  const ts = Number.isFinite(fix.timestamp) ? fix.timestamp : Date.now();
   const here = {
     lat: fix.lat,
     lng: fix.lng,
-    timestamp: fix.timestamp,
+    timestamp: ts,
     progress: onRoute ? next.progress : null,
   };
   const anchor = prev.anchor;
   if (!anchor) { next.anchor = here; return; }
 
-  const seconds = Math.max((fix.timestamp - anchor.timestamp) / 1000, 0.001);
+  const seconds = Math.max((ts - anchor.timestamp) / 1000, 0.001);
   const hop = haversineDistance(anchor.lat, anchor.lng, fix.lat, fix.lng);
 
   // Teleport → count nothing, carry on from the new position.
@@ -470,7 +471,10 @@ export function advanceNav(route, previous, fix, hints = {}) {
   // Phones report both; desktops usually report neither, so they are
   // derived from consecutive fixes when missing.
   const last = prev.lastFix;
-  const seconds = last ? (fix.timestamp - last.timestamp) / 1000 : null;
+  const fixTs = Number.isFinite(fix.timestamp) ? fix.timestamp : Date.now();
+  const seconds = last
+    ? (fixTs - last.timestamp) / 1000
+    : (prev.savedAt != null ? (fixTs - prev.savedAt) / 1000 : null);
   const moved = last ? haversineDistance(last.lat, last.lng, fix.lat, fix.lng) : 0;
 
   let speed = Number.isFinite(fix.speed) && fix.speed >= 0 ? fix.speed : null;

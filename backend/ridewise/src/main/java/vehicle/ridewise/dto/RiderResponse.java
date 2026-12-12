@@ -56,7 +56,7 @@ public class RiderResponse {
     }
 
     // "rider.two@example.com" → "r•••@example.com"
-    static String maskEmail(String email) {
+    public static String maskEmail(String email) {
         if (email == null || email.isBlank()) return null;
         int at = email.indexOf('@');
         if (at <= 0) return "•••";

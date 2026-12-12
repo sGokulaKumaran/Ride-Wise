@@ -87,14 +87,19 @@ public class FleetSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.NOT_ACCEPTABLE.withReason("Not authenticated"));
             return;
         }
-        broadcaster.register(session, userId);
+        if (!broadcaster.register(session, userId)) {
+            session.close(CloseStatus.POLICY_VIOLATION.withReason("Too many open connections"));
+            return;
+        }
         broadcaster.send(session, Map.of("type", "connected", "userId", userId));
     }
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         Long userId = userIdOf(session);
-        if (userId == null || !userStatusCache.isActive(userId)) {
+        Long createdAt = sessionCreatedAtOf(session);
+        if (userId == null || createdAt == null
+                || userStatusCache.check(userId, createdAt) != UserStatusCache.SessionState.VALID) {
             closeQuietly(session, CloseStatus.NOT_ACCEPTABLE.withReason("Not authenticated"));
             return;
         }
@@ -255,11 +260,12 @@ public class FleetSocketHandler extends TextWebSocketHandler {
         return v instanceof Number ? ((Number) v).longValue() : null;
     }
 
+    private Long sessionCreatedAtOf(WebSocketSession session) {
+        Object v = session.getAttributes().get(SessionHandshakeInterceptor.WS_SESSION_CREATED_AT);
+        return v instanceof Number ? ((Number) v).longValue() : null;
+    }
+
     private void closeQuietly(WebSocketSession session, CloseStatus status) {
-        try {
-            if (session.isOpen()) session.close(status);
-        } catch (Exception ignored) {
-            // already closed
-        }
+        broadcaster.close(session, status);
     }
 }

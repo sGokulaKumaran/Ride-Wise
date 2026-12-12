@@ -157,6 +157,9 @@ public class AdminController {
             @RequestParam(required = false) Integer olderThanDays,
             HttpServletRequest request) {
         SessionAuthInterceptor.requireAdminRole(request);
+        if (olderThanDays != null && (olderThanDays < 1 || olderThanDays > 36500)) {
+            throw vehicle.ridewise.exception.ApiException.badRequest("olderThanDays must be between 1 and 36500");
+        }
         return ResponseEntity.ok(adminService.cleanupFinishedRides(olderThanDays));
     }
 

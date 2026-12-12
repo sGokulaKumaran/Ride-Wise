@@ -48,8 +48,10 @@ public class LocationUpdateService { // Define class
         if (req.getUserId() == null) {
             throw vehicle.ridewise.exception.ApiException.badRequest("Authenticated user is required");
         }
-        if (req.getLat() == null || req.getLat() < -90 || req.getLat() > 90 ||
-                req.getLng() == null || req.getLng() < -180 || req.getLng() > 180) {
+        if (req.getLat() == null || req.getLng() == null
+                || !Double.isFinite(req.getLat()) || !Double.isFinite(req.getLng())
+                || req.getLat() < -90 || req.getLat() > 90
+                || req.getLng() < -180 || req.getLng() > 180) {
             throw vehicle.ridewise.exception.ApiException.badRequest("Invalid GPS coordinates");
         }
 
@@ -67,7 +69,11 @@ public class LocationUpdateService { // Define class
         lu.setUserId(req.getUserId()); // Link to user
         lu.setLat(req.getLat()); // Set latitude
         lu.setLng(req.getLng()); // Set longitude
-        lu.setCapturedAt(req.getTimestamp()); // Set client capture time
+        String capturedAt = req.getTimestamp();
+        if (capturedAt != null && capturedAt.length() > 255) {
+            capturedAt = capturedAt.substring(0, 255);
+        }
+        lu.setCapturedAt(capturedAt); // Set client capture time
         // receivedAt is set automatically by @PrePersist in the entity
 
         LocationUpdate saved = locationUpdateRepository.save(lu); // Persist to DB
@@ -94,7 +100,7 @@ public class LocationUpdateService { // Define class
     } // End method
 
     private void assertRideAccess(vehicle.ridewise.entity.Ride ride, Long userId, boolean requireActiveParticipant) {
-        if (ride.getUserId().equals(userId)) return;
+        if (java.util.Objects.equals(ride.getUserId(), userId)) return;
 
         boolean allowed = rideParticipantRepository.findByRideIdAndUserId(ride.getId(), userId)
                 .map(p -> !requireActiveParticipant || "active".equals(p.getStatus()))

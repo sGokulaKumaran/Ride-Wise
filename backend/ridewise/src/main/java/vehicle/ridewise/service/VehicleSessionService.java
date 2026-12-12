@@ -759,7 +759,15 @@ public class VehicleSessionService {
     /** One trip with the path it really took — for its driver and for the organization's admins. */
     public SessionTrack track(Long sessionId, Long userId) {
         VehicleSession session = requireSession(sessionId);
-        if (!session.getDriverUserId().equals(userId)) guard.requireManager(session.getOrgId(), userId);
+        Organization org = guard.requireOrg(session.getOrgId());
+        if (!guard.isManager(org.getId(), userId)) {
+            if (!session.getDriverUserId().equals(userId)) {
+                throw ApiException.forbidden("Only the organization's admins can do that");
+            }
+            if (!org.isActive() || !guard.canView(org, userId)) {
+                throw ApiException.forbidden("You no longer have access to this organization's trip tracks");
+            }
+        }
 
         List<TrackPoint> points = pointRepository.findBySessionIdOrderByRecordedAtAsc(sessionId).stream()
                 .map(p -> new TrackPoint(p.getLat(), p.getLng(), p.getSpeedKmh(), p.getRecordedAt()))
@@ -801,7 +809,11 @@ public class VehicleSessionService {
         params.forEach((name, value) -> { rows.setParameter(name, value); count.setParameter(name, value); });
 
         long total = count.getSingleResult();
-        List<SessionDto> items = rows.setFirstResult(pageIndex * pageSize).setMaxResults(pageSize)
+        long offset = (long) pageIndex * pageSize;
+        if (offset > Integer.MAX_VALUE) {
+            return new PageDto<>(List.of(), total, pageIndex, pageSize, (int) Math.ceil(total / (double) pageSize));
+        }
+        List<SessionDto> items = rows.setFirstResult((int) offset).setMaxResults(pageSize)
                 .getResultList().stream().map(this::toDto).toList();
         return new PageDto<>(items, total, pageIndex, pageSize, (int) Math.ceil(total / (double) pageSize));
     }

@@ -21,7 +21,7 @@ function A11yApplier() {
   const { user } = useAuth();
   useEffect(() => {
     const saved = loadA11ySettings(user?.id);
-    if (saved) applyA11ySettings(saved);
+    applyA11ySettings(saved || { textSize: "medium", reduceMotion: false, highContrast: false });
   }, [user?.id]);
   return null;
 }

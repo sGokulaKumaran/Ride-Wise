@@ -313,6 +313,7 @@ class RideLocationSocketTests {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.add("Cookie", adminCookie);
+            headers.add("X-Requested-With", "RideWise");
             ResponseEntity<String> ended = rest.exchange("/api/rides/" + rideId + "/status",
                     HttpMethod.PATCH, new HttpEntity<>(json(Map.of("status", "completed")), headers), String.class);
             assertEquals(200, ended.getStatusCode().value(), "the admin can end the ride");
@@ -351,6 +352,7 @@ class RideLocationSocketTests {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.add("Cookie", adminCookie);
+            headers.add("X-Requested-With", "RideWise");
             ResponseEntity<String> added = rest.postForEntity("/api/rides/" + rideId + "/participants",
                     new HttpEntity<>(json(Map.of("userId", friendId)), headers), String.class);
             assertEquals(200, added.getStatusCode().value(), "the admin can add a connected rider");
@@ -365,6 +367,44 @@ class RideLocationSocketTests {
             participantRepository.deleteByUserId(friendId);
             notificationRepository.deleteByUserId(friendId);
             userRepository.findById(friendId).ifPresent(userRepository::delete);
+        }
+    }
+
+    @Test
+    void suspendedUserOpenRideSocketIsClosed() throws Exception {
+        User superAdmin = new User();
+        superAdmin.setUsername("ws_super_" + System.nanoTime());
+        superAdmin.setEmail("ws_super_" + System.nanoTime() + "@test.com");
+        superAdmin.setPassword(passwordEncoder.encode("pw"));
+        superAdmin.setRole("ADMIN");
+        superAdmin = userRepository.save(superAdmin);
+
+        String superCookie = login(superAdmin.getId());
+        String adminCookie = login(adminId);
+        String memberCookie = login(memberId);
+        rideId = createGroupRide(adminCookie, List.of(memberId));
+
+        TestHandler memberHandler = new TestHandler();
+        WebSocketSession memberWs = connect(memberCookie, memberHandler);
+        try {
+            memberWs.sendMessage(new TextMessage(json(Map.of("type", "subscribe", "rideId", rideId))));
+            assertNotNull(memberHandler.await("subscribed", 5000));
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.add("Cookie", superCookie);
+            headers.add("X-Requested-With", "RideWise");
+            ResponseEntity<String> suspended = rest.exchange(
+                    "/api/admin/users/" + memberId + "/status",
+                    HttpMethod.PATCH,
+                    new HttpEntity<>(json(Map.of("enabled", false)), headers),
+                    String.class);
+            assertEquals(200, suspended.getStatusCode().value());
+
+            assertTrue(memberHandler.awaitClosed(5000), "open ride socket must be closed on suspension");
+        } finally {
+            closeQuietly(memberWs);
+            userRepository.deleteById(superAdmin.getId());
         }
     }
 
@@ -402,6 +442,7 @@ class RideLocationSocketTests {
         User u = userRepository.findById(userId).orElseThrow();
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.add("X-Requested-With", "RideWise");
         String body = objectMapper.writeValueAsString(Map.of("email", u.getEmail(), "password", "pw"));
 
         ResponseEntity<String> res = rest.postForEntity(
@@ -426,6 +467,7 @@ class RideLocationSocketTests {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.add("Cookie", cookie);
+        headers.add("X-Requested-With", "RideWise");
 
         ResponseEntity<String> res = rest.postForEntity(
                 "/api/rides", new HttpEntity<>(json(body), headers), String.class);
@@ -445,6 +487,7 @@ class RideLocationSocketTests {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.add("Cookie", cookie);
+        headers.add("X-Requested-With", "RideWise");
 
         Map<String, Object> body = new HashMap<>();
         body.put("lat", lat);
@@ -458,6 +501,7 @@ class RideLocationSocketTests {
     private ResponseEntity<String> deleteLiveLocation(String cookie) {
         HttpHeaders headers = new HttpHeaders();
         headers.add("Cookie", cookie);
+        headers.add("X-Requested-With", "RideWise");
         return rest.exchange("/api/rides/" + rideId + "/live-location",
                 HttpMethod.DELETE, new HttpEntity<>(headers), String.class);
     }

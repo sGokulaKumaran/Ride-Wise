@@ -72,7 +72,8 @@ export default function Driver() {
   const startFor = trip ? null : chosen || linked;
   const closeStart = () => { setChosen(null); setDismissed(wanted); };
 
-  const history = useLoad(userId != null ? `my-trips-${userId}` : null, () => getMyTrips(0, 20));
+  const [page, setPage] = useState(0);
+  const history = useLoad(userId != null ? `my-trips-${userId}-${page}` : null, () => getMyTrips(page, 20));
   const [replayId, setReplayId] = useState(null);
 
   return (
@@ -159,10 +160,33 @@ export default function Driver() {
           ) : (
             <div className="space-y-2">
               {history.data.items.map((item) => <TripRow key={item.id} trip={item} tc={tc} onOpen={() => setReplayId(item.id)} />)}
-              {history.data.total > history.data.items.length && (
-                <p className={`pt-1 text-center text-xs ${tc.sub}`}>
-                  Showing your latest {history.data.items.length} of {history.data.total} trips.
-                </p>
+              {history.data.totalPages > 1 && (
+                <div className="flex items-center justify-between pt-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon="chevronLeft"
+                    tc={tc}
+                    disabled={page <= 0}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  >
+                    Newer
+                  </Button>
+                  <span className={`text-xs tabular-nums ${tc.sub}`}>
+                    Page {page + 1} of {history.data.totalPages} ({history.data.total} trips)
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon="chevronRight"
+                    iconRight
+                    tc={tc}
+                    disabled={page + 1 >= history.data.totalPages}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Older
+                  </Button>
+                </div>
               )}
             </div>
           )}

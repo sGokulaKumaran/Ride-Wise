@@ -149,8 +149,8 @@ public class FleetService {
 
     @Transactional
     public VehicleDto addVehicle(Long orgId, Long userId, VehicleRequest request) {
-        guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        Organization org = guard.requireOrg(orgId);
+        guard.requireActiveManager(org, userId);
         if (vehicleRepository.countByOrgId(orgId) >= MAX_VEHICLES_PER_ORG) {
             throw ApiException.conflict("This organization has reached the limit of " + MAX_VEHICLES_PER_ORG + " vehicles");
         }
@@ -168,8 +168,8 @@ public class FleetService {
 
     @Transactional
     public VehicleDto updateVehicle(Long orgId, Long vehicleId, Long userId, VehicleRequest request) {
-        guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        Organization org = guard.requireOrg(orgId);
+        guard.requireActiveManager(org, userId);
         Vehicle vehicle = requireVehicle(orgId, vehicleId);
 
         apply(vehicle, request, false);
@@ -182,8 +182,8 @@ public class FleetService {
 
     @Transactional
     public VehicleDto setVehicleStatus(Long orgId, Long vehicleId, Long userId, String status) {
-        guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        Organization org = guard.requireOrg(orgId);
+        guard.requireActiveManager(org, userId);
         Vehicle vehicle = requireVehicle(orgId, vehicleId);
 
         String next = status == null ? "" : status.trim().toUpperCase();
@@ -210,21 +210,21 @@ public class FleetService {
      */
     @Transactional
     public boolean removeVehicle(Long orgId, Long vehicleId, Long userId) {
-        guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        Organization org = guard.requireOrg(orgId);
+        guard.requireActiveManager(org, userId);
         Vehicle vehicle = requireVehicle(orgId, vehicleId);
 
         if (sessionService.activeForVehicle(vehicleId) != null) {
             throw ApiException.conflict(vehicle.getVehicleCode() + " is on a trip. End the trip before removing it.");
         }
 
+        alertService.removeForVehicle(vehicleId);
         boolean hasHistory = sessionRepository.existsByVehicleId(vehicleId);
         if (hasHistory) {
             vehicle.setStatus("RETIRED");
             vehicleRepository.save(vehicle);
             audit.record(orgId, userId, "vehicle.retire", "retired " + vehicle.getVehicleCode());
         } else {
-            alertService.removeForVehicle(vehicleId);
             vehicleRepository.delete(vehicle);
             audit.record(orgId, userId, "vehicle.remove", "removed " + vehicle.getVehicleCode());
         }
@@ -299,8 +299,8 @@ public class FleetService {
 
     @Transactional
     public RouteDto addRoute(Long orgId, Long userId, RouteRequest request) {
-        guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        Organization org = guard.requireOrg(orgId);
+        guard.requireActiveManager(org, userId);
         if (routeRepository.countByOrgId(orgId) >= MAX_ROUTES_PER_ORG) {
             throw ApiException.conflict("This organization has reached the limit of " + MAX_ROUTES_PER_ORG + " routes");
         }
@@ -314,8 +314,8 @@ public class FleetService {
 
     @Transactional
     public RouteDto updateRoute(Long orgId, Long routeId, Long userId, RouteRequest request) {
-        guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        Organization org = guard.requireOrg(orgId);
+        guard.requireActiveManager(org, userId);
         OrgRoute route = requireRoute(orgId, routeId);
         apply(route, request, false);
         OrgRoute saved = routeRepository.save(route);
@@ -326,8 +326,8 @@ public class FleetService {
     /** Trips already driven on the route keep their own copy of it. */
     @Transactional
     public void removeRoute(Long orgId, Long routeId, Long userId) {
-        guard.requireOrg(orgId);
-        guard.requireManager(orgId, userId);
+        Organization org = guard.requireOrg(orgId);
+        guard.requireActiveManager(org, userId);
         OrgRoute route = requireRoute(orgId, routeId);
         routeRepository.delete(route);
         audit.record(orgId, userId, "route.remove", "removed the route " + route.getName());

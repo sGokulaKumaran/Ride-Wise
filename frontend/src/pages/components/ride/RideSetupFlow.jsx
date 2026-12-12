@@ -67,6 +67,7 @@ const STEP = { FROM: 1, DESTINATION: 2, PREVIEW: 3 };
 const STEP_LABELS = ["From", "To", "Review"];
 
 export default function RideSetupFlow({
+  userId = null,
   rideType,
   participantIds = [],
   onRideCreated,
@@ -208,6 +209,7 @@ export default function RideSetupFlow({
       }
 
       const saved = await createRide({
+        userId,
         fromName: fromCoords.name,
         fromLat: fromCoords.lat,
         fromLng: fromCoords.lng,

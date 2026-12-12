@@ -2,6 +2,8 @@ package vehicle.ridewise.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +55,10 @@ public class DataCleanupService {
     private final VehicleSessionPointRepository vehicleSessionPointRepository;
     private final OrgAuditLogRepository orgAuditLogRepository;
     private final OrgAnnouncementRepository orgAnnouncementRepository;
+
+    @Lazy
+    @Autowired
+    private DataCleanupService self;
 
     public DataCleanupService(LocationUpdateRepository locationUpdateRepository,
                               UserLocationRepository userLocationRepository,
@@ -121,7 +127,7 @@ public class DataCleanupService {
         LocalDateTime cutoff = LocalDateTime.now().minusDays(days);
         List<Long> rideIds = rideRepository.findFinishedRideIdsForUserBefore(userId, ENDED, cutoff);
         for (Long rideId : rideIds) {
-            deleteRideCompletely(rideId);
+            (self != null ? self : this).deleteRideCompletely(rideId);
         }
         int removedParticipations = rideParticipantRepository.deleteFinishedParticipationsForUserBefore(userId, ENDED, cutoff);
         return rideIds.size() + removedParticipations;
@@ -146,11 +152,14 @@ public class DataCleanupService {
      */
     @Transactional
     public int adminCleanupFinishedRides(Integer olderThanDays) {
-        List<Long> rideIds = (olderThanDays != null && olderThanDays > 0)
+        if (olderThanDays != null && (olderThanDays < 1 || olderThanDays > 36500)) {
+            throw vehicle.ridewise.exception.ApiException.badRequest("olderThanDays must be between 1 and 36500");
+        }
+        List<Long> rideIds = olderThanDays != null
                 ? rideRepository.findFinishedRideIdsBefore(ENDED, LocalDateTime.now().minusDays(olderThanDays))
                 : rideRepository.findFinishedRideIds(ENDED);
         for (Long rideId : rideIds) {
-            deleteRideCompletely(rideId);
+            (self != null ? self : this).deleteRideCompletely(rideId);
         }
         return rideIds.size();
     }
@@ -165,7 +174,7 @@ public class DataCleanupService {
         for (User u : userRepository.findByAutoDeleteRidesDaysGreaterThan(0)) {
             Integer days = u.getAutoDeleteRidesDays();
             if (days != null && days > 0) {
-                totalDeleted += cleanupUserAutoDeleteRides(u.getId(), days);
+                totalDeleted += (self != null ? self : this).cleanupUserAutoDeleteRides(u.getId(), days);
             }
         }
         return totalDeleted;
@@ -180,7 +189,7 @@ public class DataCleanupService {
         long startedAt = System.currentTimeMillis();
         LocalDateTime now = LocalDateTime.now();
 
-        int autoDeletedRides = run("user auto-delete rides", this::cleanupAllUsersAutoDeleteRides);
+        int autoDeletedRides = run("user auto-delete rides", () -> (self != null ? self : this).cleanupAllUsersAutoDeleteRides());
         int readNotifications = run("old read notifications",
                 () -> notificationRepository.deleteByIsReadTrueAndCreatedAtBefore(now.minusDays(30)));
         int oldNotifications = run("very old notifications",

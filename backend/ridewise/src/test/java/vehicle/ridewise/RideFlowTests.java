@@ -12,6 +12,8 @@ import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import vehicle.ridewise.entity.Connection;
 import vehicle.ridewise.entity.User;
 import vehicle.ridewise.repository.*;
@@ -78,6 +80,18 @@ class RideFlowTests {
     }
 
     // ── helpers ──────────────────────────────────────────────
+    private static MockHttpServletRequestBuilder post(String url, Object... vars) {
+        return MockMvcRequestBuilders.post(url, vars).header("X-Requested-With", "RideWise");
+    }
+
+    private static MockHttpServletRequestBuilder patch(String url, Object... vars) {
+        return MockMvcRequestBuilders.patch(url, vars).header("X-Requested-With", "RideWise");
+    }
+
+    private static MockHttpServletRequestBuilder delete(String url, Object... vars) {
+        return MockMvcRequestBuilders.delete(url, vars).header("X-Requested-With", "RideWise");
+    }
+
     private Long saveUser(String username, String email) {
         User u = new User();
         u.setUsername(username);
@@ -424,19 +438,26 @@ class RideFlowTests {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").value("User not found"));
 
-        // Valid add → success, and "already connected" the second time
+        // Valid add → PENDING, accept → ACCEPTED, and "already connected" after
         mockMvc.perform(post("/api/riders/add")
                         .contentType(MediaType.APPLICATION_JSON)
                         .cookie(admin)
                         .content(json(Map.of("riderId", strangerId))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true));
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+
+        Cookie stranger = login(strangerId);
+        mockMvc.perform(post("/api/riders/requests/" + adminId + "/accept").cookie(stranger))
+                .andExpect(status().isOk());
+
         mockMvc.perform(post("/api/riders/add")
                         .contentType(MediaType.APPLICATION_JSON)
                         .cookie(admin)
                         .content(json(Map.of("riderId", strangerId))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(false));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.status").value("ALREADY_CONNECTED"));
 
         // Nobody can act for another account
         mockMvc.perform(post("/api/riders/add")
@@ -850,5 +871,59 @@ class RideFlowTests {
                 .andExpect(status().isTooManyRequests());
         // Other accounts are unaffected
         login(adminId);
+    }
+
+    @Test
+    void leftGroupMemberCannotReadLiveLocations() throws Exception {
+        Cookie admin = login(adminId);
+        Cookie member = login(memberId);
+        Long rideId = createRide(admin, "group", List.of(memberId));
+
+        mockMvc.perform(patch("/api/rides/" + rideId + "/participants/" + memberId + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .cookie(member)
+                        .content(json(Map.of("status", "left"))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/rides/" + rideId + "/live-locations").cookie(member))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void riderConnection_requiresAccept_andBlocksPrivateProfile() throws Exception {
+        Cookie admin = login(adminId);
+        Cookie stranger = login(strangerId);
+
+        // Private profile returns 404 on add
+        mockMvc.perform(patch("/api/auth/profile/" + strangerId)
+                        .contentType(MediaType.APPLICATION_JSON).cookie(stranger)
+                        .content(json(Map.of("profilePublic", false))))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/riders/add")
+                        .contentType(MediaType.APPLICATION_JSON).cookie(admin)
+                        .content(json(Map.of("riderId", strangerId))))
+                .andExpect(status().isNotFound());
+
+        // Public profile -> request -> pending -> accept -> connected
+        mockMvc.perform(patch("/api/auth/profile/" + strangerId)
+                        .contentType(MediaType.APPLICATION_JSON).cookie(stranger)
+                        .content(json(Map.of("profilePublic", true))))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/riders/add")
+                        .contentType(MediaType.APPLICATION_JSON).cookie(admin)
+                        .content(json(Map.of("riderId", strangerId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+
+        mockMvc.perform(get("/api/riders/requests").cookie(stranger))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + adminId + ")]", hasSize(1)));
+
+        mockMvc.perform(post("/api/riders/requests/" + adminId + "/accept").cookie(stranger))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/riders/connections").cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + strangerId + ")]", hasSize(1)));
     }
 }

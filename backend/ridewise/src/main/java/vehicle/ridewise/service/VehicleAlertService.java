@@ -81,6 +81,9 @@ public class VehicleAlertService {
                 .orElseThrow(() -> ApiException.notFound("Vehicle not found"));
         Organization org = guard.requireOrg(vehicle.getOrgId());
         guard.requireView(org, userId); // only for vehicles you are allowed to track
+        if ("RETIRED".equals(vehicle.getStatus()) && !guard.isManager(org.getId(), userId)) {
+            throw ApiException.notFound("Vehicle not found");
+        }
 
         int radius = request.radiusMeters() == null ? 1000
                 : Math.max(MIN_RADIUS_M, Math.min(MAX_RADIUS_M, request.radiusMeters()));

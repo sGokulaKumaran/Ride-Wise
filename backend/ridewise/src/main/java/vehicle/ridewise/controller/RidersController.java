@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.*;
 import vehicle.ridewise.config.SessionAuthInterceptor;
 import vehicle.ridewise.dto.RiderResponse;
 import vehicle.ridewise.exception.ApiException;
+import vehicle.ridewise.service.RateLimiterService;
 import vehicle.ridewise.service.RidersService;
 
 import java.util.List;
@@ -29,9 +30,11 @@ import java.util.Map;
 public class RidersController {
 
     private final RidersService ridersService;
+    private final RateLimiterService rateLimiter;
 
-    public RidersController(RidersService ridersService) {
+    public RidersController(RidersService ridersService, RateLimiterService rateLimiter) {
         this.ridersService = ridersService;
+        this.rateLimiter = rateLimiter;
     }
 
     @GetMapping("/search")
@@ -68,8 +71,33 @@ public class RidersController {
             HttpServletRequest request) {
         Long currentUserId = SessionAuthInterceptor.requireUserId(request);
         assertRequestedUserMatches(currentUserId, body.get("userId"));
-        boolean success = ridersService.addRider(currentUserId, body.get("riderId"));
-        return ResponseEntity.ok(Map.of("success", success));
+        rateLimiter.check("riders-add", String.valueOf(currentUserId), 30, 3_600_000L,
+                "Too many connection requests. Please try again later.");
+        String status = ridersService.addRider(currentUserId, body.get("riderId"));
+        boolean success = "PENDING".equals(status) || "ACCEPTED".equals(status);
+        return ResponseEntity.ok(Map.of("success", success, "status", status));
+    }
+
+    @GetMapping("/requests")
+    public ResponseEntity<List<RiderResponse>> requests(HttpServletRequest request) {
+        Long currentUserId = SessionAuthInterceptor.requireUserId(request);
+        return ResponseEntity.ok(ridersService.getIncomingRequests(currentUserId));
+    }
+
+    @PostMapping("/requests/{requesterId}/accept")
+    public ResponseEntity<Map<String, Object>> acceptRequest(
+            @PathVariable Long requesterId,
+            HttpServletRequest request) {
+        Long currentUserId = SessionAuthInterceptor.requireUserId(request);
+        return ResponseEntity.ok(Map.of("success", ridersService.acceptRequest(currentUserId, requesterId)));
+    }
+
+    @PostMapping("/requests/{requesterId}/reject")
+    public ResponseEntity<Map<String, Object>> rejectRequest(
+            @PathVariable Long requesterId,
+            HttpServletRequest request) {
+        Long currentUserId = SessionAuthInterceptor.requireUserId(request);
+        return ResponseEntity.ok(Map.of("success", ridersService.rejectRequest(currentUserId, requesterId)));
     }
 
     @PostMapping("/remove")

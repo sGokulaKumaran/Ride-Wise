@@ -577,7 +577,7 @@ function AlertModal({ tc, vehicle, current, stops, destination, me, locateMe, on
 
         <p className={`flex items-start gap-2 text-xs ${tc.sub}`}>
           <Icon name="info" size={14} className="mt-0.5" />
-          You get one notification per trip, even with RideWise closed, and it keeps working on the following days.
+          You get one notification per trip in your RideWise notification bell, even if you leave this map screen while RideWise is open, and it keeps working on the following days.
           Your place is used only to send you this alert.
         </p>
         <ErrorNote message={error} tc={tc} />

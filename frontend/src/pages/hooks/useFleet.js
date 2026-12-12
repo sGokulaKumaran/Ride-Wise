@@ -65,10 +65,10 @@ export function useLoad(key, load) {
   const setData = useCallback((next) => {
     setResult((previous) => {
       const data = typeof next === "function" ? next(previous.data) : next;
-      if (previous.key != null) writeCache(previous.key, data); // live updates stay in the cache too
-      return { ...previous, data };
+      if (key != null) writeCache(key, data); // live updates stay in the cache too
+      return { key, data, error: null };
     });
-  }, []);
+  }, [key]);
 
   const current = key != null && result.key === key;
   // Not answered yet for this key → show what the cache kept, if anything.

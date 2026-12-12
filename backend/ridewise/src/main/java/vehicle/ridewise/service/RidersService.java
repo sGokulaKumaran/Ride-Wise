@@ -33,10 +33,14 @@ public class RidersService {
 
     private final UserRepository userRepository;
     private final ConnectionRepository connectionRepository;
+    private final NotificationService notificationService;
 
-    public RidersService(UserRepository userRepository, ConnectionRepository connectionRepository) {
+    public RidersService(UserRepository userRepository,
+                         ConnectionRepository connectionRepository,
+                         NotificationService notificationService) {
         this.userRepository = userRepository;
         this.connectionRepository = connectionRepository;
+        this.notificationService = notificationService;
     }
 
     // Search riders by username/email (top 20 — see UserRepository note)
@@ -103,32 +107,109 @@ public class RidersService {
                 .collect(Collectors.toList());
     }
 
-    // Add a rider to connections (bidirectional, deduplicated)
+    // Send a connection request (or auto-accept if target already requested us)
     @Transactional
-    public boolean addRider(Long userId, Long riderId) {
+    public String addRider(Long userId, Long riderId) {
         if (userId == null || riderId == null) {
             throw ApiException.badRequest("userId and riderId are required");
         }
         if (userId.equals(riderId)) {
             throw ApiException.badRequest("You cannot connect with yourself");
         }
-        if (!userRepository.existsById(userId) || !userRepository.existsById(riderId)) {
+        User me = userRepository.findById(userId)
+                .orElseThrow(() -> ApiException.notFound("User not found"));
+        User target = userRepository.findById(riderId)
+                .orElseThrow(() -> ApiException.notFound("User not found"));
+
+        Connection reverse = connectionRepository.findByUserIdAndConnectedUserId(riderId, userId).orElse(null);
+        boolean reversePending = reverse != null && "PENDING".equalsIgnoreCase(reverse.getStatus());
+
+        if (!reversePending && (!Boolean.TRUE.equals(target.getEnabled())
+                || target.getUsername() == null
+                || Boolean.FALSE.equals(target.getProfilePublic()))) {
             throw ApiException.notFound("User not found");
         }
-        if (connectionRepository.existsByUserIdAndConnectedUserId(userId, riderId)) {
-            return false; // Already connected
-        }
-        Connection conn = new Connection();
-        conn.setUserId(userId);
-        conn.setConnectedUserId(riderId);
-        connectionRepository.save(conn);
 
-        if (!connectionRepository.existsByUserIdAndConnectedUserId(riderId, userId)) {
-            Connection reverseConn = new Connection();
-            reverseConn.setUserId(riderId);
-            reverseConn.setConnectedUserId(userId);
-            connectionRepository.save(reverseConn);
+        Connection forward = connectionRepository.findByUserIdAndConnectedUserId(userId, riderId).orElse(null);
+        if (forward != null && forward.isAccepted()) {
+            return "ALREADY_CONNECTED";
         }
+        if (reversePending) {
+            reverse.setStatus("ACCEPTED");
+            connectionRepository.save(reverse);
+            if (forward == null) {
+                forward = new Connection();
+                forward.setUserId(userId);
+                forward.setConnectedUserId(riderId);
+                forward.setRequestedBy(riderId);
+            }
+            forward.setStatus("ACCEPTED");
+            connectionRepository.save(forward);
+            return "ACCEPTED";
+        }
+        if (forward != null) {
+            return "PENDING"; // Already requested
+        }
+
+        Connection req = new Connection();
+        req.setUserId(userId);
+        req.setConnectedUserId(riderId);
+        req.setStatus("PENDING");
+        req.setRequestedBy(userId);
+        connectionRepository.save(req);
+
+        String meName = me.getUsername() != null ? me.getUsername() : "A rider";
+        notificationService.notifyWithLink(
+                riderId, "rider_request", "New connection request",
+                meName + " wants to connect with you", "/riders");
+        return "PENDING";
+    }
+
+    public List<RiderResponse> getIncomingRequests(Long userId) {
+        List<Long> requesterIds = connectionRepository.findIncomingPendingRequests(userId).stream()
+                .map(Connection::getUserId)
+                .collect(Collectors.toList());
+        if (requesterIds.isEmpty()) return List.of();
+        return userRepository.findAllById(requesterIds).stream()
+                .map(u -> RiderResponse.forStranger(u, null))
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public boolean acceptRequest(Long userId, Long requesterId) {
+        if (userId == null || requesterId == null) {
+            throw ApiException.badRequest("requesterId is required");
+        }
+        Connection incoming = connectionRepository.findByUserIdAndConnectedUserId(requesterId, userId)
+                .filter(c -> "PENDING".equalsIgnoreCase(c.getStatus()))
+                .orElseThrow(() -> ApiException.notFound("Connection request not found"));
+        incoming.setStatus("ACCEPTED");
+        connectionRepository.save(incoming);
+
+        Connection reverse = connectionRepository.findByUserIdAndConnectedUserId(userId, requesterId)
+                .orElseGet(Connection::new);
+        reverse.setUserId(userId);
+        reverse.setConnectedUserId(requesterId);
+        reverse.setStatus("ACCEPTED");
+        if (reverse.getRequestedBy() == null) reverse.setRequestedBy(requesterId);
+        connectionRepository.save(reverse);
+
+        User me = userRepository.findById(userId).orElse(null);
+        String meName = me != null && me.getUsername() != null ? me.getUsername() : "A rider";
+        notificationService.notifyWithLink(
+                requesterId, "rider_accepted", "Connection accepted",
+                meName + " accepted your connection request", "/riders");
+        return true;
+    }
+
+    @Transactional
+    public boolean rejectRequest(Long userId, Long requesterId) {
+        if (userId == null || requesterId == null) return false;
+        Connection incoming = connectionRepository.findByUserIdAndConnectedUserId(requesterId, userId)
+                .filter(c -> "PENDING".equalsIgnoreCase(c.getStatus()))
+                .orElse(null);
+        if (incoming == null) return false;
+        connectionRepository.delete(incoming);
         return true;
     }
 
@@ -138,14 +219,13 @@ public class RidersService {
         if (userId == null || riderId == null) {
             throw ApiException.badRequest("userId and riderId are required");
         }
-        if (!connectionRepository.existsByUserIdAndConnectedUserId(userId, riderId)) {
+        boolean hadForward = connectionRepository.findByUserIdAndConnectedUserId(userId, riderId).isPresent();
+        boolean hadReverse = connectionRepository.findByUserIdAndConnectedUserId(riderId, userId).isPresent();
+        if (!hadForward && !hadReverse) {
             return false; // Not connected
         }
-        connectionRepository.deleteByUserIdAndConnectedUserId(userId, riderId);
-        // Also remove reverse connection for bidirectional consistency
-        if (connectionRepository.existsByUserIdAndConnectedUserId(riderId, userId)) {
-            connectionRepository.deleteByUserIdAndConnectedUserId(riderId, userId);
-        }
+        if (hadForward) connectionRepository.deleteByUserIdAndConnectedUserId(userId, riderId);
+        if (hadReverse) connectionRepository.deleteByUserIdAndConnectedUserId(riderId, userId);
         return true;
     }
 

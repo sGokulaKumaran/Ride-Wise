@@ -42,6 +42,7 @@ const OFF_ROUTE_FLOOR_M = 80;
 export function useRiderRejoinLines(route, riders, enabled) {
   const [paths, setPaths] = useState({});   // userId → { points, from }
   const cacheRef = useRef({});              // userId → { at, time, controller }
+  const offRouteRef = useRef({});           // userId → boolean (hysteresis state)
 
   // ── Who is off the route? (pure, no network) ──
   const status = useMemo(() => {
@@ -54,6 +55,7 @@ export function useRiderRejoinLines(route, riders, enabled) {
       const limit = Math.max(OFF_ROUTE_FLOOR_M, offRouteThreshold(rider.accuracy));
       result[String(rider.userId)] = {
         offRoute: near.lateralMeters > limit,
+        limit,
         distance: near.lateralMeters,
         near,
       };
@@ -64,16 +66,29 @@ export function useRiderRejoinLines(route, riders, enabled) {
   // ── Fetch a road path for riders who need one ──
   useEffect(() => {
     const cache = cacheRef.current;
-    const wanted = enabled && route
-      ? (riders || []).filter((rider) => status[String(rider.userId)]?.offRoute).slice(0, MAX_LINES)
-      : [];
+    const wanted = [];
+    if (enabled && route) {
+      for (const rider of riders || []) {
+        const id = String(rider.userId);
+        const s = status[id];
+        if (!s) continue;
+        const wasOff = Boolean(offRouteRef.current[id]);
+        const isOff = wasOff
+          ? s.distance >= Math.max(60, s.limit * 0.75)
+          : s.distance > s.limit;
+        offRouteRef.current[id] = isOff;
+        if (isOff) wanted.push(rider);
+        if (wanted.length >= MAX_LINES) break;
+      }
+    }
     const wantedIds = new Set(wanted.map((rider) => String(rider.userId)));
 
-    // Riders who are back on the route (or gone): stop their requests.
+    // Riders who are back on the route (or gone): stop their in-flight requests,
+    // but keep at/time so threshold oscillation doesn't defeat cooldown.
     for (const id of Object.keys(cache)) {
       if (!wantedIds.has(id)) {
         cache[id].controller?.abort();
-        delete cache[id];
+        cache[id].controller = null;
       }
     }
 

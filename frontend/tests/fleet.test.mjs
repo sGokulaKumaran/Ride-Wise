@@ -138,6 +138,9 @@ test("an export cannot smuggle a formula into a spreadsheet", () => {
   assert.equal(csvCell("=HYPERLINK(\"http://x\")"), "\"'=HYPERLINK(\"\"http://x\"\")\"");
   assert.equal(csvCell("+91 90000"), "'+91 90000");
   assert.equal(csvCell("@driver"), "'@driver");
+  assert.equal(csvCell("\n=1+1"), "\"'\n=1+1\"");
+  assert.equal(csvCell(" =1+1"), "' =1+1");
+  assert.equal(csvCell("|cmd"), "'|cmd");
   assert.equal(csvCell(null), "");
   assert.equal(csvCell(12.5), "12.5");
 });

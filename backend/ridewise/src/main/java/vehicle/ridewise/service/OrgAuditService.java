@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import vehicle.ridewise.dto.OrgDtos.ActivityDto;
 import vehicle.ridewise.entity.OrgAuditLog;
 import vehicle.ridewise.repository.OrgAuditLogRepository;
@@ -37,6 +39,7 @@ public class OrgAuditService {
      * @param action      short code, e.g. "vehicle.status"
      * @param summary     the sentence people read, e.g. "set BUS-01 to Repair"
      */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(Long orgId, Long actorUserId, String action, String summary) {
         if (orgId == null || summary == null) return;
         try {
